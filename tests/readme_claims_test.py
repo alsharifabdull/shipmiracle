@@ -209,6 +209,24 @@ check("README says it runs locally on macOS, Linux and WSL 2 with Linux and WSL 
 check("README's three shipm install commands are the documented ones", re.search(r"git clone https://github\.com/[A-Za-z0-9-]+/shipmiracle ~/Developer/shipmiracle\ncd ~/Developer/shipmiracle\n\./bin/shipm init\n", _readme_body) is not None)   # no literal login here: the login is allowed only in README/LICENSE/.github, not in tests
 check("README states the Linux label (owner confirmed Experimental, 24 Oct)", "Linux and WSL 2: experimental" in texts.get("README.md", ""))
 
+# Public-polish audit (10 Dec 2026): the network claim is true only because the guard's curl is behind a config switch that is OFF by default
+_priv = texts.get("docs/PRIVACY.md", "")
+_guard_src = (ROOT / "bin" / "shipm-guard").read_text()
+from shipmiracle import config as _cfg  # noqa: E402
+_curl_users = sorted(str(p.relative_to(ROOT)) for p in list((ROOT / "shipmiracle").rglob("*.py")) + [q for q in (ROOT / "bin").iterdir() if q.is_file()]
+                     if re.search(r"""["'](?:/usr/bin/)?curl["']\s*[,\]]""", p.read_text(errors="ignore")))
+# files that only NAME curl as text (rule tables, scanners, test fixtures for the hard stop) are listed here on purpose
+_curl_text_only = {"shipmiracle/autopilot/hardstop.py", "shipmiracle/autopilot/rules.py", "shipmiracle/hooks/flow.py", "shipmiracle/report/golden_util.py"}
+check("network claim: the only place that starts curl is the guard probe, behind config guard.network_probe (default off)",
+      set(_curl_users) - _curl_text_only == {"bin/shipm-guard"} and _guard_src.count("/usr/bin/curl") == 1 and "not net_probe_enabled()" in _guard_src
+      and _cfg.SCHEMA["guard.network_probe"][1]() is False, _curl_users)
+check("network claim: PRIVACY and the README name the switch, the host and how to turn it on",
+      "guard.network_probe" in _priv and "captive.apple.com" in _priv and "shipm config set guard.network_probe true" in _priv and "Off by default" in _priv
+      and "guard.network_probe" in _readme_body and "skills-sync" in _priv and "gh api" in _priv)
+check("README does not say 'Prefilled, never run': Setup's Fix, Skip and Quick setup run after the click",
+      "Prefilled, never run" not in _readme_body and "Setup's Fix, Skip and Quick setup run after your click" in _readme_body)
+check("README: 'Only looking?' uses ./bin/shipm (shipm is not on PATH before setup)", "Only looking? `./bin/shipm init --check`" in _readme_body)
+
 ISO.cleanup(TMP)
 print("readme_claims_test: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

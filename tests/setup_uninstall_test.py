@@ -408,9 +408,12 @@ def pty_uni(chunks, timeout=60):
             out += x
     except OSError:
         pass
-    rc = p.wait(timeout=10) if p.poll() is not None else None
-    if rc is None:
-        p.kill(); p.wait()
+    # The pty read ends (EIO / EOF) as soon as the child closes its side, which can be a moment BEFORE the kernel reports its exit status: reading poll() once then says "still running" on a fast
+    # Linux runner (the exit code came back None although the output was complete). So wait for the exiting child; only a child that really does not exit in 10 s is killed and reported as None.
+    try:
+        rc = p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait(); rc = None
     os.close(m)
     return rc, out.decode("utf-8", "replace").replace("\r", "")
 

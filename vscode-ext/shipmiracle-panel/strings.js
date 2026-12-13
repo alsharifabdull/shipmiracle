@@ -87,7 +87,7 @@ module.exports = {
     noId: 'The stop has no id the panel can use. Open the chat to see it.',
     offLead: 'To end the run: Back to guided below, or put charter: off as the first line of a message in the chat.',
     allowChat: 'In the chat the same thing is: allow: {id} (first line, typed by you).',
-    chat: 'Open chat', close: 'Close'
+    chat: 'Open chat', show: 'Show chat', close: 'Close'
   },
   // New project box (spec section 5). Hints use the rule of bin/new-project (kebab-case, at most 40).
   newp: {
@@ -102,13 +102,14 @@ module.exports = {
   plan: { hint: 'Type "approved" in the chat to approve' },
   // Buttons: exactly one primary per card.
   btn: {
-    open: 'Open chat', plan: 'Review plan', decide: 'Decide', fix: 'Fix', start: 'Start {cr}', setup: 'Set up playbook',
+    open: 'Open chat', show: 'Show chat', plan: 'Review plan', decide: 'Decide', fix: 'Fix', start: 'Start {cr}', setup: 'Set up playbook',
     wait: 'Wait · back {time}', waitUnknown: 'Wait for the limit',
     more: 'More actions for {project}', moreShort: '⋯',
     handoff: 'Handoff + fresh chat', handoffSure: 'Sure? Note saved, then fresh chat'
   },
   btnTip: {
     open: 'Open this project\'s Claude chat here.',
+    show: 'Shows this project\'s open chat.',
     plan: 'Opens the plan. Read it, then type "approved" in the chat. The panel never sends your approval.',
     decide: 'This needs your decision. Opens the chat.',
     fix: 'Opens the Health row for this project.',
@@ -118,7 +119,7 @@ module.exports = {
     report: 'Open the last report'
   },
   menu: {
-    open: 'Open chat', report: 'Report', setup: 'Set up playbook', autopilot: 'Autopilot…', safe: 'Safe mode…', handoff: 'Handoff + fresh chat', handoffDot: 'Chat is long: a handoff saves tokens',
+    open: 'Open chat', show: 'Show chat', report: 'Report', setup: 'Set up playbook', autopilot: 'Autopilot…', safe: 'Safe mode…', handoff: 'Handoff + fresh chat', handoffDot: 'Chat is long: a handoff saves tokens',
     newWindow: 'Open in new window', relaunch: 'Relaunch chat', health: 'Open Health', moreCrs: 'More change requests',
     askAside: 'Ask aside'
     // Extension point for F5 (not built; needs an owner-approved UX addendum): a 'Toolbox' item goes here, after askAside and before newWindow.
@@ -272,7 +273,7 @@ module.exports = {
   },
   // Health tab additions (section 8)
   health: {
-    waitHead: 'Waiting on you', badgeAria: '{n} need a look', openChat: 'Open chat', openChatTip: 'Opens this project\'s chat.', back: 'Back to guided', backSure: 'Sure?',
+    waitHead: 'Waiting on you', badgeAria: '{n} need a look', openChat: 'Open chat', openChatTip: 'Opens this project\'s chat.', showChat: 'Show chat', showChatTip: 'Shows this project\'s open chat.', back: 'Back to guided', backSure: 'Sure?',
     backTip: 'Stops the run and goes back to guided. Types the command in a terminal; you press Enter there.',
     reasonNeeds: 'Needs you', unknownKind: 'Needs a look'
   },

@@ -89,7 +89,7 @@ def cmd_projects(a) -> int:
         _json({"projects": rows})
     else:
         for p in plist:
-            _out(p.path if a.paths else "%s\t%s" % (p.id, p.name) if a.ids else p.name)
+            _out(p.path if a.paths else "%s\t%s" % (p.id, p.name) if a.ids else "%s\t%s\t%s%s" % (p.name, p.path, p.real, "\t(symlink)" if p.symlink else "") if a.real else p.name)
     return 0
 
 
@@ -808,6 +808,8 @@ def doctor_rows() -> list:
     try:
         for alias, kept in projects.collisions():
             add("warn", "alias folder %s -> %s ignored (same folder listed twice)" % (alias, kept))
+        for x, y in projects.lookalikes():
+            add("warn", "two folders with look-alike names: %s and %s (different folders, both listed; see shipm projects --real)" % (x, y))
         for n in projects.skipped_names():
             add("warn", "folder %s ignored (control character in the name)" % n)
     except Exception as e:
@@ -1013,6 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--names", action="store_true", help="names (default)")
     g.add_argument("--paths", action="store_true", help="folder paths")
     g.add_argument("--ids", action="store_true", help="id<TAB>name")
+    g.add_argument("--real", action="store_true", help="name<TAB>folder<TAB>real path (shows where each card really lives; a symlink or a look-alike name is visible)")
     g.add_argument("--json", action="store_true", help='{"v":1,"projects":[...]}')
     g.add_argument("--resolve", metavar="PATH", help="the project containing PATH: id<TAB>name, exit 3 if none")
     p.add_argument("--scope", choices=projects.SCOPES, default="all")

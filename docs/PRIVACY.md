@@ -2,7 +2,8 @@
 
 Shipmiracle runs on your machine. It has no server, no account, no analytics and no telemetry. The code contains no HTTP client of its
 own. It starts tools you already use (`git`, `gh`, `claude`, `code`), and those make their own network calls under their own terms.
-Nothing from Shipmiracle itself leaves your computer.
+With the default settings Shipmiracle makes no network call of its own: the one place that starts `curl` (the awake guard) is off until
+you switch it on. Nothing from Shipmiracle itself leaves your computer.
 
 This page lists what is written, where, and for how long. Folder names are the defaults; `~` is your home folder.
 
@@ -45,9 +46,20 @@ This page lists what is written, where, and for how long. Folder names are the d
 
 ## What leaves your machine
 
-Nothing from Shipmiracle itself. The tools it starts can: `claude` talks to Anthropic, `gh` and `git` talk to GitHub or your remote, `code`
+Nothing from Shipmiracle itself, with the default settings. The tools it starts can: `claude` talks to Anthropic, `gh` and `git` talk to GitHub or your remote, `code`
 may talk to Microsoft's extension service. Their terms apply. Badges shown on the README page are loaded by your browser from third-party
 hosts, not by the tool.
+
+The optional features that can contact a server, and nothing else:
+
+| Feature | Contacts | When | Turn on or off |
+|---|---|---|---|
+| Awake guard internet check (macOS, only if you installed the guard) | `http://captive.apple.com/hotspot-detect.html` through `curl`, about every 30 seconds, only while the guard holds the Mac awake; no network name is read. It lets the guard log "internet was down from ... to ..." in its events log (shown by `shipm doctor`). | **Off by default.** | on: `shipm config set guard.network_probe true`; off: `shipm config set guard.network_probe false` |
+| Skills check and install | the Git host of each approved skill (GitHub by default), through `git ls-remote` and `git clone` | only when you run `bin/skills-sync` with `--online`; the daily report reads a cache and never goes online | leave out `--online` |
+| Autopilot visibility check | GitHub, through `gh api repos/<owner>/<repo>`, to learn whether a remote is private | only when you start or deliver an autopilot run, for projects with a GitHub remote | do not use autopilot |
+| Release export (maintainers) | the public remote, through `git ls-remote`, `git fetch` and `git push` | only with `shipm release export --push`, which needs `release.push_enabled` (off) | leave `release.push_enabled` off |
+
+All of these except the first go through `git` or `gh`, under their own sign-in and terms.
 
 ## Delete everything
 

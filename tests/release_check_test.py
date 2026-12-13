@@ -495,6 +495,20 @@ rc, out, err = run(["release-check", "--tree", str(_wtree("w2rt", "website/index
 check("a website html file with an exec bit is an exec_bit finding (EXEC_OK does not cover website/)", rc == 1 and "FAIL filetype kind=exec_bit" in out and not chk.EXEC_OK.match("website/index.html"), (rc, out))
 rc, out, err = run(["release-check", "--tree", str(_wtree("w2png", "website/assets/p.png", _png)), "--no-denylist"])
 check("a clean website/assets PNG passes", rc == 0, (rc, out))
+# website SEO files (10 Dec 2026): exactly website/sitemap.xml and the root website/favicon.ico are added; the ICO keeps the strict ico_clean rule; nothing else loosened
+_ico_root = b"\x00\x00\x01\x00\x01\x00" + _st.pack("<BBBBHHII", 1, 1, 0, 0, 1, 32, len(_png), 22) + _png
+rc, out, err = run(["release-check", "--tree", str(_wtree("w3ico", "website/favicon.ico", _ico_root)), "--no-denylist"])
+check("a clean root website/favicon.ico passes", rc == 0, (rc, out))
+rc, out, err = run(["release-check", "--tree", str(_wtree("w3icox", "website/favicon.ico", _ico_root + b"/Users" + b"/x")), "--no-denylist"])
+check("a root website/favicon.ico with trailing bytes is a binary finding (strict ico_clean)", rc == 1 and "FAIL filetype kind=binary" in out, (rc, out))
+rc, out, err = run(["release-check", "--tree", str(_wtree("w3sm", "website/sitemap.xml", b'<?xml version="1.0"?>\n<urlset><url><loc>https://shipmiracle.com/</loc></url></urlset>\n')), "--no-denylist"])
+check("website/sitemap.xml passes as a text file", rc == 0, (rc, out))
+check("only those two names were added to the website name rule (other xml, other ico and nested copies stay unknown)",
+      all(chk.WEBSITE_OK.match(x) for x in ("website/sitemap.xml", "website/favicon.ico"))
+      and not any(chk.WEBSITE_OK.match(x) for x in ("website/other.xml", "website/sub/sitemap.xml", "website/sub/favicon.ico", "website/favicon.ico\n", "website/Favicon.ico", "website/sitemap.XML", "website/icon.ico", "website/p.png")))
+check("BINARY_OK takes the root favicon.ico but no other root picture", bool(chk.BINARY_OK.match("website/favicon.ico")) and not any(chk.BINARY_OK.match(x) for x in ("website/other.ico", "website/favicon.png", "website/sub/favicon.ico", "website/favicon.ico\n")))
+rc, out, err = run(["release-check", "--tree", str(_wtree("w3unk", "website/other.xml", b"<a/>\n")), "--no-denylist"])
+check("an unknown xml file at website/ is still a website_unknown finding", rc == 1 and "website_unknown" in out, (rc, out))
 for nm_, data_ in (("tEXt chunk", _png[:_i] + _ch(b"tEXt", b"k\0" + b"/Users" + b"/x") + _png[_i:]), ("bytes after IEND", _png + b"/Users" + b"/x")):
     rc, out, err = run(["release-check", "--tree", str(_wtree("w2png" + nm_[:3], "website/assets/p.png", data_)), "--no-denylist"])
     check("a website/assets PNG with %s is a binary finding" % nm_, rc == 1 and "FAIL filetype kind=binary" in out and "website/assets/p.png" in out, (rc, out))

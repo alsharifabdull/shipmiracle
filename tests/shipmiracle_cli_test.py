@@ -270,6 +270,25 @@ check("events tail non-number: exit 2", code == 2, (code, err))
 code, out, _ = shipm("events", "tail")
 check("events tail default count works", code == 0 and "test.two" in out)
 
+# ---- the engine clone is the tool, not a project: hidden from `shipm projects` / doctor unless projects.show_engine is on ----
+(DEV / "engclone" / ".git").mkdir(parents=True)
+ENVE = dict(ENV, SHIPMIRACLE_WS=str(DEV / "engclone"))
+code, out, _ = shipm("projects", "--names", env=ENVE)
+check("engine: shipm projects --names leaves the engine folder out by default", code == 0 and "engclone" not in out.split() and "alpha" in out.split(), (code, out))
+code, out, _ = shipm("projects", "--json", env=ENVE)
+check("engine: shipm projects --names --json too", code == 0 and "engclone" not in out and "alpha" in out, out)
+code, out, _ = shipm("doctor", "--rows", env=ENVE)
+check("engine: doctor does not warn about the engine folder", "engclone" not in out and code == 0, (code, out))
+code, out, _ = shipm("config", "set", "projects.show_engine", "true", env=ENVE)
+check("engine: shipm config set projects.show_engine true", code == 0, (code, out))
+code, out, _ = shipm("projects", "--names", env=ENVE)
+check("engine: with projects.show_engine on, the engine folder is listed again", code == 0 and "engclone" in out.split(), (code, out))
+code, out, _ = shipm("config", "set", "projects.show_engine", "maybe", env=ENVE)
+check("engine: projects.show_engine rejects a non-boolean", code != 0, (code, out))
+code, out, _ = shipm("config", "unset", "projects.show_engine", env=ENVE)
+check("engine: config unset puts the default (hidden) back", code == 0 and "engclone" not in shipm("projects", "--names", env=ENVE)[1].split(), (code, out))
+import shutil as _sh; _sh.rmtree(DEV / "engclone")
+
 # ---- doctor ----
 code, out, _ = shipm("doctor", "--rows")
 lines = out.split("\n")[:-1]
@@ -392,4 +411,14 @@ check("the alias path resolves to the real project", rs.split("\t")[1].strip() =
 check("doctor has the warn row 'alias folder alpha2 -> alpha ignored'", re.search(r"^  warn alias folder alpha2 -> alpha ignored", doc, re.M) is not None, doc)
 check("a warn row does not fail doctor (exit 0 unless a FAIL row)", "FAIL" not in doc and code6 == 0, doc)
 os.unlink(DEV / "alpha2")
+# duplicate cards (4 Nov 2026): `shipm projects --real` prints folder and real path; doctor warns about look-alike names (two different folders)
+(DEV / "Alpha-App" / ".git").mkdir(parents=True); (DEV / "alpha_app" / ".git").mkdir(parents=True)
+code, real_out, _ = shipm("projects", "--real")
+rows = [l.split("\t") for l in real_out.split("\n") if l]
+check("--real: name<TAB>folder<TAB>real path for every project, in the same order as --names",
+      code == 0 and all(len(r) >= 3 for r in rows) and [r[0] for r in rows] == sorted(projects.names(dev=str(DEV))) and all(r[1] == str(DEV / r[0]) and r[2] == os.path.realpath(r[1]) for r in rows), real_out)
+code, doc2, _ = shipm("doctor", "--rows")
+check("doctor warns about two look-alike folders (Alpha-App / alpha_app), both stay listed, exit 0",
+      re.search(r"^  warn two folders with look-alike names: Alpha-App and alpha_app", doc2, re.M) is not None and "Alpha-App" in real_out and "alpha_app" in real_out and code == 0, doc2)
+shutil.rmtree(DEV / "Alpha-App"); shutil.rmtree(DEV / "alpha_app")
 print("\nFAILED: %d" % fails if fails else "\nALL PASS"); sys.exit(1 if fails else 0)

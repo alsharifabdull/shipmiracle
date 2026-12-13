@@ -506,46 +506,6 @@ function activate(ctx) {
     pnotice(lastLine(r.out, `Activated ${name} in ${p.name}.`));
     setTimeout(refresh, 800);
   }
-  const ser = v => v && typeof v === 'object' && !Array.isArray(v) ? '{' + Object.entries(v).map(([k, x]) => JSON.stringify(k) + ': ' + ser(x)).join(', ') + '}' : JSON.stringify(v);   // keeps flow.json in its one-line-per-key style
-  // Level pill (review of P4-P6, M6). Decision: the pill still writes config/flow.json itself (the one file the gate reads for the level) and does NOT call
-  // `shipm playbook set level`: that command needs the owner to type the value at /dev/tty (confirm_owner, P5 security M5) and the panel has no terminal. A token file
-  // written by the panel would be writable by a chat as well (same user), so it would weaken M5. Nor is .shipmiracle/playbook.json edited from here: its sha is the registry
-  // trust anchor, so a hand edit would make the playbook untrusted. Consequence: playbook.json keeps a stale `level` mirror until the next `shipm playbook set level`
-  // (flow.json is authoritative; `shipm playbook show` prints the flow.json level; the next `set` sees the difference and reconciles both files).
-  let levelBusy = false;
-  async function levelAction(m) {
-    if (leakBlock()) return;
-    if (levelBusy) return; levelBusy = true;
-    try {
-      const name = String(m.project || ''), to = String(m.level || m.to || '');
-      if (to !== 'strict' && to !== 'warn') { trace('level: refused target ' + to); return; }            // never off
-      let fresh; try { fresh = await collect(); } catch (err) { pnotice('Level not changed: could not read the projects.'); return; }
-      const p = (fresh.projects || []).find(x => x.name === name);
-      if (!p || name === '__proto__') { trace('level: unknown project'); return; }
-      const sw = p.levelSwitch && p.levelSwitch.ok === false ? p.levelSwitch : null;   // data.js decides, per project (only this project's own state blocks) (raw states, limits, recent agents and flow state, chat health)
-      if (sw) { pnotice('Level not changed: ' + (sw.why || 'not now.') + ' A change while a chat is mid-turn blocks that chat once; try again when everything is idle.'); return; }
-      if (p.state === 'working' || p.state === 'needs-input') { pnotice('Level not changed: ' + name + ' is working. Every chat of this project watches this file; try again when it is idle.'); return; }
-      if (p.held) { pnotice('Level not changed: ' + name + ' is held.'); return; }
-      const file = path.join(WS, 'config', 'flow.json'); let cfg;
-      cfg = REPORTS.readJson(file);
-      const LV = ['strict', 'warn', 'off'];
-      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || !LV.includes(cfg.default) || (cfg.projects !== undefined && (!cfg.projects || typeof cfg.projects !== 'object' || Array.isArray(cfg.projects)))) { pnotice('Level not changed: config/flow.json is missing or malformed. Fix it by hand.'); return; }
-      const projects = { ...(cfg.projects || {}) }, from = LV.includes(projects[name]) ? projects[name] : cfg.default;
-      if (from === 'off') { pnotice('Level not changed: ' + name + ' has the gate off; set it by hand.'); return; }
-      if (from === to) return;
-      if (to === cfg.default) delete projects[name]; else projects[name] = to;
-      const out = { ...cfg, projects }, tmp = file + '.' + process.pid + '.tmp';
-      try {
-        const body = '{\n' + Object.entries(out).map(([k, v]) => '  ' + JSON.stringify(k) + ': ' + ser(v)).join(',\n') + '\n}\n';
-        fs.writeFileSync(tmp, body); try { fs.chmodSync(tmp, fs.statSync(file).mode & 0o777); } catch (err) { /* keep default mode */ }
-        fs.renameSync(tmp, file);
-      } catch (err) { try { fs.unlinkSync(tmp); } catch (e2) { /* none */ } pnotice('Level not changed: could not write config/flow.json.'); return; }
-      try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(path.join(STATE, 'flow-events.jsonl'), JSON.stringify({ ts: Math.floor(Date.now() / 1000), project: name, event: 'level_changed', by: 'owner-panel', from, to }) + '\n'); } catch (err) { /* the file change stands */ }
-      const msg = `Team flow: ${name} ${from} -> ${to} (owner, panel)`;
-      const g = await new Promise(res => { try { execFile(GIT, ['-C', WS, 'commit', '-m', msg, '--', 'config/flow.json'], { timeout: 60000 }, (err, out2, errout) => res({ err, errout: String(errout || out2 || '') })); } catch (err) { res({ err, errout: String(err && err.message) }); } });
-      pnotice(g.err ? 'Saved, not committed: ' + lastLine(g.errout, g.err.message || 'git failed') : name + ' team flow: ' + from + ' -> ' + to);
-    } catch (err) { trace('level failed: ' + (err && err.stack || err)); } finally { levelBusy = false; }
-  }
   // ---- Panel v3 card buttons (primary + ⋯ menu + autopilot chip). The panel never writes the playbook, a charter or an approval: `shipm playbook set` needs the owner at /dev/tty
   // and a plan counts as approved only by the owner's words in the chat. So: plan -> open the plan and say so; setup / autopilot -> tell the owner the exact command (the in-panel
   // pickers come in later panel tasks); start CR -> a message into the chat (never typed into a busy chat); report -> open a file that is inside the project folder.
@@ -1063,7 +1023,6 @@ function activate(ctx) {
         if (m.type === 'newproject') { newProjectAction(m).catch(err => trace('newproject crashed: ' + (err && err.message))); return; }
         if (m.type === 'activateAgent') { activateAgentAction(m).catch(err => trace('activateAgent crashed: ' + (err && err.message))); return; }
         if (m.type === 'safe') { safeAction(m).catch(err => trace('safe crashed: ' + (err && err.message))); return; }
-        if (m.type === 'level') { levelAction(m).catch(err => trace('level crashed: ' + (err && err.message))); return; }
         if (m.type === 'charter') { charterAction(m).catch(err => trace('charter crashed: ' + (err && err.message))); return; }
         if (m.type === 'act') { cardAction(m).catch(err => trace('card action crashed: ' + (err && err.message))); return; }
         if (m.type === 'cmd') { const c = { newProject: 'shipmiracle.newProject', check: 'shipmiracle.check' }[m.name]; if (c) vscode.commands.executeCommand(c); return; }   // the buttons that used to sit in the sidebar header

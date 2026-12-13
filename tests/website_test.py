@@ -180,5 +180,25 @@ if _al.is_file():
 else:
     print("SKIP allowlist checks (release/allowlist.txt is not in this tree)")
 
+# ---------------------------------------------------------------- website audit fixes (10 Dec 2026)
+check("the tab list shows the real panel's views only: no 'Timeline' tab (history lives on each card)", ">Timeline<" not in html and 'id="t-timeline"' in html and ">History<small>On each project card</small>" in html and "History (on each card)" in html)
+check("the 'Only looking?' note says ./bin/shipm init --check (shipm is not on PATH before setup)", "Only looking? <code>./bin/shipm init --check</code>" in html)
+check("requirement chip says git, python3 3.9+, node 18+", '<li class="chip chip-l">git, python3 3.9+, node 18+</li>' in html)
+check("'Prefilled, never run' is gone: Setup's Fix, Skip and Quick setup run after the click", "Prefilled, never run" not in html and "Setup&rsquo;s Fix, Skip and Quick setup run after your click" in html)
+_repo_m = re.search(r"https://github\.com/[A-Za-z0-9-]+/shipmiracle", html)   # no literal login in a test: the export allows it only in index.html
+_repo = _repo_m.group(0) if _repo_m else "https://github.com/<login>/shipmiracle"
+_docs = _repo + "/blob/main/docs/index.md"
+check("a Docs link in the header nav and in the footer", html.count('href="%s"' % _docs) == 2, html.count(_docs))
+check("'MIT licence' links to the LICENSE file", '<a href="%s/blob/main/LICENSE" rel="noopener">MIT licence</a>' % _repo in html)
+check("og:site_name, og:locale and an absolute twitter:image on the site's own domain", meta("property", "og:site_name") == "Shipmiracle" and meta("property", "og:locale") == "en_US"
+      and meta("name", "twitter:image") == "https://shipmiracle.com/assets/og-social-preview.png" == meta("property", "og:image"))
+_sm = read("sitemap.xml")
+check("sitemap.xml has exactly one url (https://shipmiracle.com/) with a lastmod date", re.findall(r"<loc>([^<]*)</loc>", _sm) == ["https://shipmiracle.com/"] and re.search(r"<lastmod>\d{4}-\d\d-\d\d</lastmod>", _sm) is not None and "<script" not in _sm.lower())
+check("robots.txt names the sitemap and still allows everything", "Sitemap: https://shipmiracle.com/sitemap.xml" in read("robots.txt") and "Allow: /" in read("robots.txt") and "Disallow" not in read("robots.txt"))
+check("website/favicon.ico is a byte copy of assets/favicon.ico", (W / "favicon.ico").read_bytes() == (W / "assets" / "favicon.ico").read_bytes())
+check("the 404 page links the svg, ico and apple-touch icons like index.html", all(s in nf for s in ('href="/assets/favicon.svg"', 'href="/assets/favicon.ico" sizes="any"', 'rel="apple-touch-icon" href="/assets/apple-touch-icon-180.png"')))
+_cmd = re.search(r"\.cmd pre\{([^}]*)\}", css)
+check("the install command box scrolls sideways inside itself and never wraps mid-word (white-space:pre, overflow-x:auto)", bool(_cmd) and "white-space:pre;" in _cmd.group(1) and "overflow-x:auto" in _cmd.group(1) and "anywhere" not in _cmd.group(1), _cmd and _cmd.group(1))
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

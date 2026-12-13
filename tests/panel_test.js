@@ -194,4 +194,27 @@ check('no inline styles introduced (CSP)', !/\sstyle=/.test(cx(312000, 'strong')
   check('the panel script posts {type:activateAgent, project} on the untrusted chip and keeps the card from opening', /data-activate\]'\); if \(ac\) \{ e\.stopPropagation\(\); vscode\.postMessage\(\{ type: 'activateAgent', project: ac\.dataset\.activate \}\)/.test(html({ plan: { meters: [] }, guard: { on: true }, projects: ps, ask: null }, { nonce: 'n', csp: '' })));
 }
 
+// ---- chat button: with a chat open the primary says "Show chat" and the grey "chat open" chip is gone (it read like two open-chat buttons); closed: "Open chat", no chip
+{
+  const card = (o, health) => { const hh = html({ plan: { meters: [] }, guard: { on: true }, projects: [{ ...base, name: 'sample-app', ...o }], ask: null, health }, { nonce: 'n', csp: '' }); return hh.slice(hh.indexOf('<body')); };
+  const prim = b => (b.match(/<button class="btn primary" data-primary="open"[^>]*>[^<]*<\/button>/) || [''])[0];
+  const menu0 = b => (b.match(/<button class="mi" role="menuitem" tabindex="-1" data-act="open"[^>]*>[^<]*<\/button>/) || [''])[0];
+  const on = card({ chatOpen: true }), off = card({ chatOpen: false }), none = card({});
+  check('chat open: the primary button reads "Show chat" and keeps data-act="open"', /data-primary="open" data-act="open"[^>]*>Show chat<\/button>/.test(prim(on)) && !/>Open chat</.test(prim(on)), prim(on));
+  check('chat open: the tooltip says "Shows this project\'s open chat."', /title="Shows this project(&#39;|')s open chat\."/.test(prim(on)), prim(on));
+  check('chat open: no "chat open" chip anywhere in the markup', !/class="chip open"/.test(on) && !/>chat open</i.test(on));
+  check('chat open: the ⋯ menu item reads "Show chat" too (no second "Open chat" on the card)', />Show chat<\/button>/.test(menu0(on)) && !/>Open chat</.test(on), menu0(on));
+  check('chat closed: "Open chat" with its old tooltip, no chip', />Open chat<\/button>/.test(prim(off)) && /Open this project/.test(prim(off)) && !/class="chip open"/.test(off) && !/>Show chat</.test(off));
+  check('chatOpen missing is the same as closed', />Open chat<\/button>/.test(prim(none)) && !/>Show chat</.test(none) && menu0(none).includes('>Open chat<'));
+  const stl = card({ chatOpen: true, chatStale: true });
+  check('chat open and stale: the "relaunch chat" chip keeps its wording and the button still shows the chat', /<button class="chip relaunch"[^>]*>↻ relaunch chat<\/button>/.test(stl) && />Show chat<\/button>/.test(prim(stl)));
+  // Health tab wait row: the same pair
+  const hi = { id: 'w9', kind: 'verify_failed_twice', severity: 'info', mode: 'wait', chain: [], project: 'sample-app', title: 'Tests failed twice', why: 'x', info: 'x', actions: [], recommended: '' };
+  const H1 = { ts: 1000, ageS: 10, paused: false, host: { swap_pct: 40, free_pct: 50, load: 2.1, busy: false }, chats: {}, cleaned: [], items: [hi], counts: { red: 0, amber: 1 } };
+  const hon = card({ chatOpen: true, health: [hi] }, H1), hoff = card({ chatOpen: false, health: [hi] }, H1);
+  const hbtn = b => (b.match(/<div class="hacts"><button class="btn" data-act="open"[^>]*>[^<]*<\/button>/) || [''])[0];
+  check('Health wait row, chat open: "Show chat" with the "Shows this project\'s open chat." tooltip', />Show chat</.test(hbtn(hon)) && /Shows this project(&#39;|')s open chat\./.test(hbtn(hon)), hbtn(hon));
+  check('Health wait row, chat closed: "Open chat" with the old tooltip', />Open chat</.test(hbtn(hoff)) && /Opens this project(&#39;|')s chat\./.test(hbtn(hoff)), hbtn(hoff));
+}
+
 console.log(fails ? '\nFAILED: ' + fails : '\nALL PASS'); process.exit(fails ? 1 : 0);

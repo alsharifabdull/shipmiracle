@@ -427,7 +427,7 @@ check("vendor: ten copies written and committed", len(rep["written"]) == 10 and 
 vt = (p1 / ".claude" / "agents" / "verifier.md").read_text()
 check("vendor: copies carry overrides: and vendored: markers", "\noverrides: verifier\n" in vt and "\nvendored: " in vt and vt.startswith("---\nname: verifier"), vt[:200])
 check("vendor: the stamp sits inside the frontmatter", agents.parse(vt)["overrides"] == "verifier" and agents.parse(vt)["role"] == "test")
-check("vendor: the commit exists", git(p1, "log", "-1", "--format=%s").startswith("Team vendored from AI-Workspace"))
+check("vendor: the commit exists", git(p1, "log", "-1", "--format=%s").startswith("Team vendored from the Shipmiracle folder"))
 r = agents.resolve("verifier", str(p1))
 check("vendor: vendored files are trusted via the registry and no shadow", r.trusted and r.effective == "test" and not r.shadow and r.layer == "project", r)
 check("vendor: the registry holds a hash per vendored file", len(registry.entry(pid1)["agents"]) == 10)

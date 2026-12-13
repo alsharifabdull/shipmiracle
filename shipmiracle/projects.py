@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import ShipmiracleError, UsageError
-from . import paths
+from . import config, paths
 
 SCOPES = ("all", "template", "standards", "ci")
 _MAX_WALK = 40
@@ -100,6 +100,43 @@ def held_names(ws=None) -> List[str]:
     return out
 
 
+def _looks_like_engine(d: str) -> bool:
+    return os.path.isfile(os.path.join(d, "shipmiracle", "__init__.py")) and os.path.isfile(os.path.join(d, "bin", "shipm"))
+
+
+def engine_keys(dev=None, ws=None) -> set:
+    """Fold-keys (paths.fold of the realpath) of the folders that are the Shipmiracle engine itself: this workspace (the folder the package runs from), config
+    engine.dir, and <projects folder>/shipmiracle when it looks like the engine (shipmiracle/__init__.py and bin/shipm). data.js engineDirs() is the same rule."""
+    cands = [str(_ws(ws))]
+    try:
+        ed = config.get("engine.dir")
+        if ed:
+            cands.append(str(ed))
+    except ShipmiracleError:
+        pass            # a damaged config: the other two sources still apply
+    clone = os.path.join(_dev(dev), "shipmiracle")
+    if _looks_like_engine(clone):
+        cands.append(clone)
+    return {paths.fold(os.path.realpath(c)) for c in cands}
+
+
+def show_engine() -> bool:
+    """config projects.show_engine (default off). A damaged config reads as off: the engine stays hidden."""
+    try:
+        return bool(config.get("projects.show_engine"))
+    except ShipmiracleError:
+        return False
+
+
+def _visible(projs: List[Project], dev, ws, include_engine: bool) -> List[Project]:
+    """Drop the engine checkout (and any alias of it) from a scan unless include_engine or projects.show_engine. Only the LIST changes: resolve(), get()
+    and the registry still see the folder (the gate, hooks and protection need it)."""
+    if include_engine or show_engine():
+        return projs
+    keys = engine_keys(dev, ws)
+    return [p for p in projs if paths.fold(p.real) not in keys]
+
+
 def _git_kind(gitpath: str) -> str:
     return "dir" if os.path.isdir(gitpath) else "file"
 
@@ -125,18 +162,19 @@ def _hub_name(base: List[Project], ws) -> Optional[str]:
 
 
 def _scan(d: str):
-    """(projects without hub/held flags, [(alias name, kept name)]). Two names for the same folder (same id): the real folder is kept
-    and the symlink alias dropped; two symlinks: the first by name is kept."""
+    """(projects without hub/held flags, [(alias name, kept name)]). Two names for the same folder (same real path, compared with paths.fold:
+    case-insensitive where the file system is): the real folder is kept and the symlink alias dropped; two symlinks: the first by name is kept."""
     kept = {}
     dropped = []
     for n in _listed(d):
         p = os.path.join(d, n)
         pr = Project(project_id(p), n, p, os.path.realpath(p), os.path.islink(p), _git_kind(os.path.join(p, ".git")), False, False)
-        old = kept.get(pr.id)
+        key = paths.fold(pr.real)
+        old = kept.get(key)
         if old is None:
-            kept[pr.id] = pr
+            kept[key] = pr
         elif old.symlink and not pr.symlink:
-            dropped.append((old.name, pr.name)); kept[pr.id] = pr
+            dropped.append((old.name, pr.name)); kept[key] = pr
         else:
             dropped.append((pr.name, old.name))
     return sorted(kept.values(), key=lambda x: x.name), sorted(dropped)
@@ -147,28 +185,46 @@ def collisions(dev=None) -> List[tuple]:
     return _scan(_dev(dev))[1]
 
 
-def list_projects(dev=None, ws=None, strict: bool = False) -> List[Project]:
+def list_projects(dev=None, ws=None, strict: bool = False, include_engine: bool = False) -> List[Project]:
     """All projects, sorted by name. An alias (second name for one folder) is dropped and reported by collisions();
-    with strict=True it raises ShipmiracleError instead."""
+    with strict=True it raises ShipmiracleError instead. The engine checkout is not a project and is left out unless
+    include_engine=True or config projects.show_engine is on (resolve(), get() and the registry pass include_engine=True)."""
     d = _dev(dev)
     base, dropped = _scan(d)
     if dropped and strict:
         raise ShipmiracleError("projects %s and %s are the same folder (id collision)" % dropped[0])
     hub = _hub_name(base, ws)
     held = set(held_names(ws))
-    return [Project(p.id, p.name, p.path, p.real, p.symlink, p.git, p.name == hub, p.name in held) for p in base]
+    return [Project(p.id, p.name, p.path, p.real, p.symlink, p.git, p.name == hub, p.name in held) for p in _visible(base, d, ws, include_engine)]
 
 
-def names(dev=None) -> List[str]:
-    """Project names only (the exact list the panel, bin/idea and bin/shipm-watch show), sorted."""
-    return _listed(_dev(dev))
+def names(dev=None, include_engine: bool = False) -> List[str]:
+    """Project names only (the exact list the panel, bin/idea and bin/shipm-watch show), sorted. A second name for a folder that is already listed
+    (a symlink alias, a bind mount or a case variant on a case-insensitive disk) is not listed: it is the same project (see collisions())."""
+    d = _dev(dev)
+    return [p.name for p in _visible(_scan(d)[0], d, None, include_engine)]
+
+
+def lookalikes(dev=None) -> List[tuple]:
+    """[(name a, name b)] for two DIFFERENT folders whose names differ only in case, '-' vs '_' or spaces (ALJUF-Deploy / aljuf_deploy). Both are real
+    projects (nothing is hidden or merged); the pair is reported so the owner can see two cards may be one project cloned twice."""
+    seen = {}
+    out = []
+    d = _dev(dev)
+    for p in _visible(_scan(d)[0], d, None, False):
+        k = re.sub(r"[-_ ]+", "-", unicodedata.normalize("NFC", p.name).casefold())
+        if k in seen:
+            out.append((seen[k], p.name))
+        else:
+            seen[k] = p.name
+    return sorted(out)
 
 
 def get(name, dev=None) -> Optional[Project]:
     """The project with exactly this listed name, else None. '', '.', '..', dot-names and anything with a slash or NUL are None."""
     if not isinstance(name, str) or not name or name.startswith(".") or "/" in name or unsafe_name(name):
         return None
-    for p in list_projects(dev):
+    for p in list_projects(dev, include_engine=True):
         if p.name == name:
             return p
     return None
@@ -240,7 +296,7 @@ def resolve(path, dev=None) -> Optional[Project]:
     if not os.path.isabs(path):
         return None
     d = _dev(dev)
-    projs = list_projects(d)
+    projs = list_projects(d, include_engine=True)
     if not projs:
         return None
     p = os.path.realpath(path)

@@ -18,7 +18,7 @@ const ext = require(${JSON.stringify(path.resolve(__dirname, '../vscode-ext/ship
 (async () => { ext.activate({ subscriptions: [], globalState: { get() {}, update() {} } }); await new Promise(r => setTimeout(r, 300));
   const view = { webview: { options: {}, set html(v) {}, get html() { return ''; }, onDidReceiveMessage: f => { handler = f; return { dispose() {} }; } }, visible: true, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: () => ({ dispose() {} }) };
   prov.resolveWebviewView(view); await new Promise(r => setTimeout(r, 300));
-  await handler({ type: 'level', project: 'b', level: 'warn' }); await handler({ type: 'newproject', name: 'zzz', kind: 'web', about: '' });
+  await handler({ type: 'newproject', name: 'zzz', kind: 'web', about: '' });
   await handler({ type: 'health', op: 'fix', id: 'abc' }); await handler({ type: 'health', op: 'dismiss-notice', id: '' }); await handler({ type: 'idea', op: 'done', project: 'b', id: 'F1' });
   await new Promise(r => setTimeout(r, 300)); console.log(JSON.stringify({ git: gitCalls.filter(c => /git|new-project|shipm-watch|idea/.test(c)) })); process.exit(0); })();`;
 const snap = dir => { const o = {}; const walk = d => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else o[p.replace(home, '')] = crypto.createHash('md5').update(fs.readFileSync(p)).digest('hex'); } }; walk(dir); return o; };
@@ -32,8 +32,8 @@ check('...and no git, new-project, watcher or idea tool was started', Array.isAr
 const trace = (() => { try { return fs.readFileSync(path.join(home, '.local/state/shipmiracle-diag/panel-trace.log'), 'utf8'); } catch (e) { return ''; } })();
 check('...and exactly one trace line says why', (trace.match(/SHIPMIRACLE_EXT_\* set without SHIPMIRACLE_TEST=1: refusing to write/g) || []).length === 1, trace);
 r = run({ SHIPMIRACLE_TEST: '1', SHIPMIRACLE_EXT_WS: WSR, SHIPMIRACLE_EXT_STATE: STR, SHIPMIRACLE_DIAG_DIR: path.join(home, 'diag2') });
-check('control: with SHIPMIRACLE_TEST=1 the same run does write (level change in the throw-away workspace)', /"b": "warn"/.test(fs.readFileSync(path.join(WSR, 'config/flow.json'), 'utf8')), r.stderr.slice(-300));
+check('control: with SHIPMIRACLE_TEST=1 the same run does write (a state file appears in the throw-away state folder; flow.json is never written by the panel)', JSON.stringify([snap(WSR), fs.readdirSync(STR)]) !== before && fs.readFileSync(path.join(WSR, 'config/flow.json'), 'utf8') === FLOW, r.stderr.slice(-300));
 const src = fs.readFileSync(path.join(__dirname, '../vscode-ext/shipmiracle-panel/extension.js'), 'utf8');
-check('every writer is behind the guard (level, newproject, health, idea, notices, one-shot files)', ['async function levelAction', 'async function newProjectAction', 'async function runFix', 'async function healthAction', 'async function ideaAction', 'const writeNotice', 'const pnotice', 'function oneShot'].every(k => { const i = src.indexOf(k); return i > 0 && src.slice(i, i + 400).includes('leakBlock()'); }));
+check('every writer is behind the guard (newproject, health, idea, notices, one-shot files)', ['async function newProjectAction', 'async function runFix', 'async function healthAction', 'async function ideaAction', 'const writeNotice', 'const pnotice', 'function oneShot'].every(k => { const i = src.indexOf(k); return i > 0 && src.slice(i, i + 400).includes('leakBlock()'); }));
 fs.rmSync(home, { recursive: true, force: true });
 console.log(fails ? '\nFAILED: ' + fails : '\nALL PASS'); process.exit(fails ? 1 : 0);

@@ -103,7 +103,9 @@ fos("macos")
 check("keep-awake: macOS runs exactly caffeinate -i -t N", P.keep_awake_argv(600) == ["caffeinate", "-i", "-t", "600"] and P.keep_awake_argv_from_caffeinate(["-i", "-t", "600"]) == ["caffeinate", "-i", "-t", "600"])
 fos("linux")
 (PROC / "systemd").mkdir(exist_ok=True)
+_real_path = os.environ["PATH"]; os.environ["PATH"] = str(BIN)      # only the stub folder: a hosted Ubuntu runner has a real /usr/bin/systemd-inhibit, which must not count as "absent"
 a = P.keep_awake_argv(90)
+os.environ["PATH"] = _real_path
 check("keep-awake: Linux without systemd-inhibit on PATH is None", a is None, a)
 stub("systemd-inhibit")
 a = P.keep_awake_argv(90)
@@ -129,7 +131,10 @@ env = {k: v for k, v in os.environ.items() if k != "SHIPMIRACLE_TEST"}; env["SHI
 r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); from shipmiracle import platform as p; a = p.notify_argv('t', 'm'); print(a[0] if a else None)" % str(ROOT)], env=env, capture_output=True, text=True)
 check("notify: SHIPMIRACLE_OSASCRIPT is ignored outside SHIPMIRACLE_TEST=1 (the real program or none, never the variable)", r.stdout.strip() != rec, r.stdout + r.stderr)
 fos("linux")
-check("notify: Linux without notify-send is None", P.notify_argv("t", "m") is None)
+os.environ["PATH"] = str(BIN)      # only the stub folder: a machine with a real /usr/bin/notify-send must not count as "absent"
+_none_ok = P.notify_argv("t", "m") is None
+os.environ["PATH"] = _real_path
+check("notify: Linux without notify-send is None", _none_ok)
 ns = stub("notify-send")
 av = P.notify_argv("T", "-rf not an option")
 check("notify: Linux notify-send argv has -- before the title so text can never be an option", av[0] == ns and av[-3:] == ["--", "T", "-rf not an option"], av)

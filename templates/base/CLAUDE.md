@@ -1,6 +1,6 @@
 # {{PROJECT_NAME}}
 
-<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit AI-Workspace/docs/standards/base.md) -->
+<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit docs/standards/base.md in the Shipmiracle folder) -->
 <!-- SHIPMIRACLE-STANDARD END -->
 
 ## Project

@@ -13,6 +13,8 @@
 <meta property="og:title" content="Shipmiracle - All your AI projects, organized">
 <meta property="og:description" content="One place to start, track and finish every project you build with AI agents, with plans, approvals, memory and status for each. Free and open source, in one VS Code panel.">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Shipmiracle">
+<meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://shipmiracle.com/">
 <meta property="og:image" content="https://shipmiracle.com/assets/og-social-preview.png">
 <meta property="og:image:type" content="image/png">
@@ -22,6 +24,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Shipmiracle - All your AI projects, organized">
 <meta name="twitter:description" content="One place to start, track and finish every project you build with AI agents, with plans, approvals, memory and status for each. Free and open source, in one VS Code panel.">
+<meta name="twitter:image" content="https://shipmiracle.com/assets/og-social-preview.png">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon-180.png">
@@ -67,6 +70,7 @@
 <li><a href="#team">Agents</a></li>
 <li><a href="#features">Features</a></li>
 <li><a href="#install">Install</a></li>
+<li><a href="https://github.com/alsharifabdull/shipmiracle/blob/main/docs/index.md" rel="noopener">Docs</a></li>
 </ul>
 </nav>
 <div class="top-cta">
@@ -321,7 +325,7 @@
 <div class="tab-list" role="tablist" aria-label="Panel views">
 <button type="button" class="tab" role="tab" id="t-projects" aria-controls="p-projects" aria-selected="true">Projects<small>Now, Next, Waiting on you</small></button>
 <button type="button" class="tab" role="tab" id="t-reports" aria-controls="p-reports" aria-selected="false" tabindex="-1">Reports<small>PASS, FAIL, BLOCKED</small></button>
-<button type="button" class="tab" role="tab" id="t-timeline" aria-controls="p-timeline" aria-selected="false" tabindex="-1">Timeline<small>Releases and history</small></button>
+<button type="button" class="tab" role="tab" id="t-timeline" aria-controls="p-timeline" aria-selected="false" tabindex="-1">History<small>On each project card</small></button>
 <button type="button" class="tab" role="tab" id="t-setup" aria-controls="p-setup" aria-selected="false" tabindex="-1">Setup<small>Ready, or what to fix</small></button>
 </div>
 <div class="tab-panels">
@@ -360,7 +364,7 @@
 </div>
 
 <div class="tp" role="tabpanel" id="p-timeline" aria-labelledby="t-timeline" tabindex="0">
-<figure class="win"><div class="win-bar" aria-hidden="true">storefront &middot; Timeline &middot; sample</div>
+<figure class="win"><div class="win-bar" aria-hidden="true">storefront &middot; History (on each card) &middot; sample</div>
 <div class="pn">
 <ol class="tlv">
 <li class="cur"><time>In flight</time><b>CR-013 Checkout page</b><span>Waiting for your OK</span></li>
@@ -438,9 +442,9 @@
 <li><b>Ideas tab</b><span>Every project&rsquo;s ideas in one list.</span></li>
 <li><b>Health tab</b><span>Frozen chats and stuck steps.</span></li>
 <li><b>Setup tab</b><span>The <code>shipm init --check</code> list with Fix, Skip, Re-check.</span></li>
-<li><b>Timeline and releases</b><span>Last release, changes since, History.</span></li>
+<li><b>Timeline and releases</b><span>Last release, changes since and History, on each project card.</span></li>
 <li><b>Ask aside</b><span>A side question without leaving your chat.</span></li>
-<li><b>Prefilled, never run</b><span>You read and run each command.</span></li>
+<li><b>You stay in control</b><span>Most buttons only type the command into a terminal for you to read and run. Setup&rsquo;s Fix, Skip and Quick setup run after your click.</span></li>
 </ul>
 </section>
 
@@ -508,7 +512,7 @@
 <li><span>Move in</span><div class="cmd"><pre tabindex="0"><span class="pr" aria-hidden="true">$</span><code>cd ~/Developer/shipmiracle</code></pre><button type="button" class="copy" data-copy="cd ~/Developer/shipmiracle" aria-label="Copy the cd command"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-t">Copy</span></button></div></li>
 <li><span>Run the guided setup</span><div class="cmd"><pre tabindex="0"><span class="pr" aria-hidden="true">$</span><code>./bin/shipm init</code></pre><button type="button" class="copy" data-copy="./bin/shipm init" aria-label="Copy the setup command"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-t">Copy</span></button></div></li>
 </ol>
-<p class="note">Only looking? <code>shipm init --check</code> changes nothing.</p>
+<p class="note">Only looking? <code>./bin/shipm init --check</code> changes nothing.</p>
 <div class="req">
 <h3 class="req-h">You need</h3>
 <ul class="chips">
@@ -516,7 +520,7 @@
 <li class="chip chip-l">Linux or WSL 2 (experimental)</li>
 <li class="chip chip-l">Claude Code, Pro or Max login</li>
 <li class="chip chip-l">VS Code</li>
-<li class="chip chip-l">git, python3, node</li>
+<li class="chip chip-l">git, python3 3.9+, node 18+</li>
 </ul>
 </div>
 </div>
@@ -581,11 +585,12 @@
 <li><a href="#team">Agents</a></li>
 <li><a href="#features">Features</a></li>
 <li><a href="#install">Install</a></li>
+<li><a href="https://github.com/alsharifabdull/shipmiracle/blob/main/docs/index.md" rel="noopener">Docs</a></li>
 <li><a href="https://github.com/alsharifabdull/shipmiracle" rel="noopener">GitHub</a></li>
 </ul>
 </nav>
 <div class="f-end">
-<p>MIT licence. No cookies, no tracking.</p>
+<p><a href="https://github.com/alsharifabdull/shipmiracle/blob/main/LICENSE" rel="noopener">MIT licence</a>. No cookies, no tracking.</p>
 <p>Not affiliated with Anthropic. Claude and Claude Code are Anthropic&rsquo;s products.</p>
 </div>
 </div>

@@ -17,7 +17,7 @@ Ledger: bin/shipm-ledger --update every 10 min in the background (token ledger f
 CI: while VS Code runs, bin/ci-status every 10 min in the background (red run on main -> chip on the card, warning in doctor).
 Away: lid closed or idle 15 min -> ~/.local/state/shipmiracle/away.json (keep-going.sh lets Claude take its recommended safe option).
 Reload: `run` re-executes itself (same pid, caffeinate kept, no sleep gap) when its own file changed and the new file compiles; code_started in guard.json.
-Network: one events.log line per internet outage (start, end, gap seconds); no network name is ever read or logged.
+Network: OFF by default. With `shipm config set guard.network_probe true` the guard asks http://captive.apple.com/hotspot-detect.html (curl, every 30 s, only while it holds the Mac awake) and writes one events.log line per internet outage (start, end, gap seconds); no network name is ever read or logged.
 Tests: SHIPMIRACLE_GUARD_FAKE=<json file> overrides readings; SHIPMIRACLE_STATE=<dir> moves the state dir."""
 import datetime, hashlib, json, os, pathlib, pwd, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
@@ -235,9 +235,22 @@ NET_EVERY = 30        # seconds between internet probes
 _NET = {"t": 0}
 
 
+def net_probe_enabled():
+    """True only when config guard.network_probe is on. Default OFF (a public install makes no network call); an unreadable config counts as off."""
+    if shipmiracle_config is None:
+        return False
+    try:
+        return shipmiracle_config.get("guard.network_probe") is True
+    except BaseException as e:
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        return False
+
+
 def net_probe(now):
-    """True/False when a probe ran just now, None when it is not due (or DRY). Same check the old Wi-Fi code used: Apple's captive-portal page. It reads no network name."""
-    if DRY or now - _NET["t"] < NET_EVERY:
+    """True/False when a probe ran just now, None when it is not due, switched off (config guard.network_probe, default off) or DRY.
+    The check is Apple's captive-portal page (the one network call of the guard); it reads no network name."""
+    if DRY or not net_probe_enabled() or now - _NET["t"] < NET_EVERY:
         return None
     _NET["t"] = now
     return "Success" in sh(["/usr/bin/curl", "-s", "-m", "3", "http://captive.apple.com/hotspot-detect.html"], 6)

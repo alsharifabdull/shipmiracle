@@ -234,6 +234,7 @@ SCHEMA = {
     "release.author_email": (_noreply, lambda: None),        # P8 T5: must be the GitHub noreply address; `shipm release denylist --refresh` fills both
     "release.push_enabled": (_bool, lambda: False),          # P8 T5: `shipm release export --push` needs this on; the owner sets it only after P9
     "engine.dir": (_engine_dir, lambda: None),               # P8: this engine checkout (set by `shipm init`); for non-Python readers (panel, bin tools) and the doctor; Python derives it from its own location
+    "projects.show_engine": (_bool, lambda: False),          # the engine clone (engine.dir; ~/Developer/shipmiracle on a public install) is the tool, not a project: hidden from the project list unless on (the owner's own workspace project sets it on). Read by projects.py AND the panel's data.js
     "paths.projects_dir": (_projects_dir, lambda: None),     # P8: the folder that holds the projects (unset = ~/Developer)
     "git.autopush": (_bool, lambda: False),                  # P8: the post-commit hook pushes after each commit (off for a fresh install; the owner's machine sets it on)
     "owner.github": (_github_login, lambda: None),           # P8: the owner's GitHub login (unset = none)
@@ -246,6 +247,7 @@ SCHEMA = {
     "prefs.autonomy": (_choice("normal", "step", "own"), lambda: None),      # choice 3: normal | step (step by step) | own (on its own: only prints the owner step, never switches full autopilot on)
     "prefs.keep_awake": (_bool, lambda: None),                               # choice 4: keep the computer awake while Claude works (unset = on, as before)
     "prefs.notify": (_choice("vscode", "system", "none"), lambda: None),     # choice 5: where notifications show (unset = the old config/notifications.json switch)
+    "guard.network_probe": (_bool, lambda: False),   # the awake guard's one optional network call: while it holds the Mac awake it asks http://captive.apple.com/hotspot-detect.html (curl, every 30 s, no network name read) so events.log can record internet outages (shown by `shipm doctor`). Off = the guard makes no network call at all
     "guard.jobs": (_bool, lambda: False),     # P4b: the guard runs its periodic jobs in-process (shipmiracle.guard.jobs); off = subprocess spawns exactly as before
 }
 _cache = {}      # path -> ((ino, mtime_ns, size), parsed)

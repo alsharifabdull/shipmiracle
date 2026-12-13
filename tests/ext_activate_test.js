@@ -112,7 +112,7 @@ const draft = (p, name, role = 'build') => { fs.mkdirSync(path.join(DEV, p, '.cl
   check('the palette command shipmiracle.activateAgent is registered', typeof cmds['shipmiracle.activateAgent'] === 'function');
   const pj = JSON.parse(fs.readFileSync(path.join(__dirname, '../vscode-ext/shipmiracle-panel/package.json'), 'utf8'));
   check('package.json declares shipmiracle.activateAgent with the title "Shipmiracle: Activate agent…"', pj.contributes.commands.some(c => c.command === 'shipmiracle.activateAgent' && c.title === 'Shipmiracle: Activate agent…'));
-  check('package.json version is 0.5.2', pj.version === '0.5.2');
+  check('package.json version is 0.5.5', pj.version === '0.5.5');
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${n - fails}/${n} passed`); process.exit(fails ? 1 : 0);

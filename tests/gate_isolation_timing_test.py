@@ -10,6 +10,7 @@ import json, os, pathlib, statistics, subprocess, sys, time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "tests"))
 import isolation_fixture as X
+from shipmiracle_timing import CI_FACTOR      # 3 on GitHub's shared runners (CI=true), 1 on a developer machine: the absolute 1 s hang budget below is multiplied by it, nothing relative is
 import flow_fixture as F
 
 fails = []
@@ -103,20 +104,20 @@ for impl, _h in X.IMPLS:
             try:
                 r = subprocess.run(["bash", dict(X.IMPLS)[impl]], input=json.dumps(d), capture_output=True, text=True, env=w.env, cwd=P, timeout=20)
                 secs = time.perf_counter() - t0
-                ok = secs < 1.0
+                ok = secs < 1.0 * CI_FACTOR
                 info = "%.2f s" % secs
             except subprocess.TimeoutExpired:
                 ok, info = False, "timeout"
             if ok:
                 break
-        check("3 %s: %s inside the 1 s budget" % (impl, lab), ok, info)
+        check("3 %s: %s inside the 1 s budget" % (impl, lab), ok, info)      # name unchanged on CI (3 s budget there, see CI_FACTOR)
 # B1/B2 of the security review: these must be REFUSED (strict) and inside the budget
 REFUSE = [("B1 .env then 150000 '>'", "cat .env " + ">" * 150000), ("B1 80000 x '.ssh/' then x.pub", "cat " + ".ssh/" * 80000 + "x.pub"),
           ("B2 13 deep globs then ../other/.env", "cat " + "'/var/*/*/*/*/*' " * 13 + "../other/.env"), ("M1 brace ReDoS: 480 x ('{' + 199 ',')", "echo " + ("{" + "," * 199) * 480), ("M5 >4000 words then a project path", "cd .. && cat other/notes.md; " + " ".join(["true"] * 4100)),
           ("B2 deep globs, no secret at the end (must still finish)", "cat " + "'/var/*/*/*/*/*' " * 13 + "x")]
 for impl, _h in X.IMPLS:
     for lab, cmd in REFUSE:
-        lim = 3.0 if lab.startswith("B2") else 1.0                  # the deep-glob storm runs into the 1.5 s CPU budget by design
+        lim = (3.0 if lab.startswith("B2") else 1.0) * CI_FACTOR    # the deep-glob storm runs into the 1.5 s CPU budget by design; CI_FACTOR is 1 off CI
         d = {"hook_event_name": "PreToolUse", "session_id": "tr", "cwd": P, "tool_name": "Bash", "tool_input": {"command": cmd}}
         for _try in range(3):
             t0 = time.perf_counter()

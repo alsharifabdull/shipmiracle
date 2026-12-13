@@ -372,12 +372,30 @@ if (ROOT / "hooks" / "flow-gate.sh").exists():          # the legacy shell gate 
             # In test mode without SHIPMIRACLE_HOME the gate reads no config, while the hook core falls back to the account's real ~/.config (it can hold
             # paths.projects_dir on the runner's machine). Give both an empty config folder so the comparison does not depend on the runner's own config.
             (TMP / "cfgempty").mkdir(exist_ok=True); env["SHIPMIRACLE_CONFIG"] = str(TMP / "cfgempty")
+        elif env.get("SHIPMIRACLE_TEST") != "1" and not env.get("SHIPMIRACLE_DEV"):
+            # Outside test mode neither side honours a config override: both read the account's real ~/.config/shipmiracle/config.json (pwd home). When that file sets
+            # paths.projects_dir = "~/Developer" the gate expands "~/" against the account home but the hook core against $HOME (see the known-limitation check below),
+            # so a faked HOME made these cases depend on the developer's own config. Run them with HOME = the account home (a normal login, where the two are equal):
+            # whatever the real config holds (absent, "~/x" or absolute) both sides then agree, and the comparison stays strict.
+            import pwd
+            env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
         p = subprocess.run([PY, "-c", probe], env=env, capture_output=True, text=True, cwd=str(TMP))
         try:
             g, c_ = json.loads(p.stdout)
             check("state/dev/ws resolution equals flow-gate: " + label, g == c_, (g, c_))
         except ValueError:
             check("state/dev/ws resolution equals flow-gate: " + label, False, p.stderr[-300:])
+    # Known limitation (DECISIONS 2026-12-10): "~/x" in config paths.projects_dir is expanded against the account home (pwd) by the gate but against $HOME by the hook
+    # core. They agree on a normal login; they differ only where HOME was changed. Test mode stands in for the account home with SHIPMIRACLE_HOME. Asserted as today's behaviour.
+    (TMP / "cfgtilde").mkdir(exist_ok=True); (TMP / "cfgtilde" / "config.json").write_text(json.dumps({"paths.projects_dir": "~/Dev2"}))
+    env = dict(base_env, HOME=str(TMP / "home"), PYTHONPATH=str(ROOT), SHIPMIRACLE_TEST="1", SHIPMIRACLE_CONFIG=str(TMP / "cfgtilde"), SHIPMIRACLE_HOME=str(TMP / "acct"), SHIPMIRACLE_STATE=str(TMP / "s4"))
+    p = subprocess.run([PY, "-c", probe], env=env, capture_output=True, text=True, cwd=str(TMP))
+    try:
+        g, c_ = json.loads(p.stdout)
+        check("known limitation: config projects_dir '~/Dev2' expands against the account home in the gate, against $HOME in the hook core (differ only when HOME != account home)",
+              g[1] == os.path.realpath(str(TMP / "acct" / "Dev2")) and c_[1] == os.path.realpath(str(TMP / "home" / "Dev2")) and g[1] != c_[1], (g, c_))
+    except ValueError:
+        check("known limitation: config projects_dir '~/Dev2' expands against the account home in the gate, against $HOME in the hook core", False, p.stderr[-300:])
 
 # ---------------------------------------------------------------- 12 subprocess: shim + real core, crash injection through the process boundary
 def run_shim(hook, args, raw, env_extra=None, cwd=None, timeout=90):

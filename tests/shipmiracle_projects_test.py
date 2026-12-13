@@ -207,11 +207,21 @@ check("default: the alias is dropped, the real folder kept", [x.name for x in pr
 check("collisions() reports the alias and what it points to", projects.collisions(C) == [("q", "p")], projects.collisions(C))
 check("get(alias) is None; the real folder resolves from either spelling", projects.get("q", C) is None and projects.get("p", C).name == "p"
       and projects.resolve(str(C / "q" / "sub"), C).name == "p")
-check("names() (panel list) still shows both", projects.names(C) == ["p", "q"])
+check("names() (panel list) shows the folder once: the alias is the same project, not a second card (fix/chat-button, 4 Nov 2026)", projects.names(C) == ["p"], projects.names(C))
 C2 = TMP / "collide2" / "dev"; (C2 / "z" / ".git").mkdir(parents=True); os.symlink(C2 / "z", C2 / "a")
 check("a symlink alias sorting first loses to the real folder", [x.name for x in projects.list_projects(C2)] == ["z"] and projects.collisions(C2) == [("a", "z")])
 C3 = TMP / "collide3" / "dev"; (C3 / "real" / ".git").mkdir(parents=True); os.symlink(C3 / "real", C3 / "l1"); os.symlink(C3 / "real", C3 / "l2")
 check("with three names the real folder is kept, both aliases reported", [x.name for x in projects.list_projects(C3)] == ["real"] and len(projects.collisions(C3)) == 2)
+# duplicate cards (4 Nov 2026): a user's panel showed ALJUF-Deploy and aljuf_deploy side by side
+C5 = TMP / "collide5" / "dev"; (C5 / "ALJUF-Deploy" / ".git").mkdir(parents=True); os.symlink(C5 / "ALJUF-Deploy", C5 / "aljuf_deploy")
+check("dup: a symlink with another spelling (aljuf_deploy -> ALJUF-Deploy) is one project: the real folder is kept, the alias reported",
+      projects.names(C5) == ["ALJUF-Deploy"] and [x.name for x in projects.list_projects(C5)] == ["ALJUF-Deploy"] and projects.collisions(C5) == [("aljuf_deploy", "ALJUF-Deploy")], projects.names(C5))
+C6 = TMP / "collide6" / "dev"; (C6 / "Zed" / ".git").mkdir(parents=True); os.symlink(C6 / "Zed", C6 / "alpha")
+check("dup: a symlink that sorts before the real folder still loses", projects.names(C6) == ["Zed"], projects.names(C6))
+C7 = TMP / "collide7" / "dev"; (C7 / "ALJUF-Deploy" / ".git").mkdir(parents=True); (C7 / "aljuf_deploy" / ".git").mkdir(parents=True)
+check("dup: two DIFFERENT folders with look-alike names stay two projects (nothing is hidden or merged)", projects.names(C7) == ["ALJUF-Deploy", "aljuf_deploy"], projects.names(C7))
+check("dup: lookalikes() reports that pair (case and -/_ only); a symlink alias or plain names are not reported",
+      projects.lookalikes(C7) == [("ALJUF-Deploy", "aljuf_deploy")] and projects.lookalikes(C5) == [] and projects.lookalikes(C) == [], projects.lookalikes(C7))
 C4 = TMP / "collide4" / "dev"; (C4 / "x" / ".git").mkdir(parents=True); (C4 / "y").mkdir(); os.symlink(C4 / "x" / ".git", C4 / "y" / ".git")
 check("a folder whose .git is a symlink to another project's .git is not a collision (different realpath)", len(projects.list_projects(C4)) == 2)
 
@@ -267,8 +277,12 @@ write(S / "ext" / "r" / "docs" / "STATUS.md", "s"); subprocess.run(["git", "-C",
 os.symlink(S / "ext" / "r", sdev / "symproj")
 write(ws / "config" / "ci-hold.txt", "# comment\n\n  held  \nheldspace \n#heldcomment\r\nnot-a-project\n")
 write(ws / "config" / "extra", "")
-lst = projects.list_projects(sdev, ws)
+lst = projects.list_projects(sdev, ws, include_engine=True)       # the workspace (engine) folder is a project only with include_engine / projects.show_engine
 by = {p.name: p for p in lst}
+check("engine: list_projects(dev, ws) leaves the workspace folder out by default, include_engine=True keeps it",
+      "AI-Workspace" not in [p.name for p in projects.list_projects(sdev, ws)] and "AI-Workspace" in by and [p.name for p in projects.list_projects(sdev, ws)] == [p.name for p in lst if p.name != "AI-Workspace"])
+check("engine: get() and resolve() still find the workspace folder (the hooks and the gate need it)",
+      projects.get("AI-Workspace", sdev) is not None and projects.resolve(str(ws / "config"), sdev).name == "AI-Workspace")
 check("held rule: trimmed lines, comments and blanks ignored", projects.held_names(ws) == ["held", "heldspace", "not-a-project"], projects.held_names(ws))
 check("held attribute (trailing space holds)", by["held"].held and by["heldspace"].held and not by["full"].held)
 check("hub: the workspace project is the hub", [p.name for p in lst if p.hub] == ["AI-Workspace"])
@@ -286,7 +300,7 @@ def crepo(name, claude_text, agents_text=None):
     if agents_text is not None: write(d / "AGENTS.md", agents_text)
     (d / ".claude").mkdir(); write(d / "docs" / "STATUS.md", "s")
     subprocess.run(["git", "-C", str(d), "add", "-A"], check=True)
-MARK = "<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit AI-Workspace/docs/standards/base.md) -->\nx\n<!-- SHIPMIRACLE-STANDARD END -->\n"
+MARK = "<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit docs/standards/base.md in the Shipmiracle folder) -->\nx\n<!-- SHIPMIRACLE-STANDARD END -->\n"
 crepo("migr", "# m\n" + MARK); crepo("migr-ios", "# m\n" + MARK + "\n## Stack rules \u2014 iOS (Swift / SwiftUI)\n")
 crepo("claude-only", "# no marker, no AGENTS.md\n"); crepo("old-ios-agents", "@AGENTS.md\n", "# x\nStack rules \u2014 iOS\n")
 crepo("migr-notes-agents", "# m\n" + MARK, "# x\nStack rules \u2014 Notes\n")
@@ -319,7 +333,7 @@ check("held file absent -> nobody held", not any(p.held for p in projects.list_p
 
 # defaults read SHIPMIRACLE_DEV / SHIPMIRACLE_WS under SHIPMIRACLE_TEST=1
 os.environ["SHIPMIRACLE_DEV"] = str(sdev); os.environ["SHIPMIRACLE_WS"] = str(ws)
-check("default dev comes from SHIPMIRACLE_DEV under SHIPMIRACLE_TEST", projects.names() == projects.names(sdev) and any(p.hub for p in projects.list_projects()))
+check("default dev comes from SHIPMIRACLE_DEV under SHIPMIRACLE_TEST", projects.names() == projects.names(sdev) and any(p.hub for p in projects.list_projects(include_engine=True)) and projects.names() == [n for n in projects.names(include_engine=True) if n != 'AI-Workspace'])
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\nFAILED: %d" % fails if fails else "\nALL PASS"); sys.exit(1 if fails else 0)

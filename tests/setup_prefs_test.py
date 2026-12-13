@@ -406,7 +406,10 @@ def pty_run(args, chunks, env_extra=None, timeout=60):
             out += x
     except OSError:
         pass
-    rc = p.wait(timeout=10) if p.poll() is not None else None
+    try:        # the read loop also ends when the child closes the terminal while exiting, a moment before poll() can see the exit (a slow CI runner hit this: rc None although the child was exiting): wait for it
+        rc = p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait(); rc = None      # really stuck: stop it (no leaked process) and report no exit code
     os.close(m)
     return rc, out.decode("utf-8", "replace").replace("\r", "")
 

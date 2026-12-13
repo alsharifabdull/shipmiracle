@@ -20,14 +20,14 @@ from typing import Dict, List, Optional, Tuple
 from . import ShipmiracleError, SafetyError, SchemaError, UsageError
 from . import paths, projects, registry, state
 
-BEGIN = "<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit AI-Workspace/docs/standards/base.md) -->"
+BEGIN = "<!-- SHIPMIRACLE-STANDARD BEGIN v2 (managed by shipm sync; edit docs/standards/base.md in the Shipmiracle folder) -->"
 END = "<!-- SHIPMIRACLE-STANDARD END -->"
 _BEGIN_RE = re.compile(r"<!-- SHIPMIRACLE-STANDARD BEGIN v\d+[^\n]*?-->")
 _OLD_BEGIN_RE = re.compile(r"<!-- SHARED-STANDARDS BEGIN[^\n]*-->")      # sync-tools and templates/base/AGENTS.md (v1)
 _OLD_END = "<!-- SHARED-STANDARDS END -->"
 MAX_BASE_BYTES = 4096
 ON_DEMAND = ("team.md", "records.md", "skills.md", "ideas.md", "long-jobs.md")
-MANAGED_HEADER = "<!-- managed by shipm sync from AI-Workspace/docs/standards/%s; edit it there, not here -->"
+MANAGED_HEADER = "<!-- managed by shipm sync from docs/standards/%s in the Shipmiracle folder; edit it there, not here -->"
 ENTRY_HEADING = "## Engineering entry"
 CLAUDE_HEADING = "## Claude-specific"
 RULES_HEADING = "## Project rules (from the old shared block)"
@@ -38,6 +38,7 @@ KNOWN_DIR = ("docs", "standards", "known")          # *.txt = the body of each k
 # The removed second engine's name is built from pieces so this file (exported) does not carry the word.
 _ENG = "co" + "dex"
 _ENGC = "Co" + "dex"
+_OLD_WS_AGENTS = "AI-" + "Workspace/AGENTS.md"      # the old shared-file path in the owner's migrated projects; built from pieces so a public build carries no private folder name
 SINGLE_LINES = frozenset([
     "- Plan mode = DISCUSS/PLAN. Do not implement from plan mode.",
     "- To hand a task to " + _ENGC + " from this chat, use the `" + _ENG + "` MCP server; write the brief into `docs/STATUS.md` first.",
@@ -402,8 +403,8 @@ def _plan(p: Path, plan: Plan, ws) -> None:
     plan.lost = sorted(lost.elements())
     plan.kept_lines = list(old.elements())
     for l in outside:
-        if (_FLAG_RE.search(l) or "AI-Workspace/AGENTS.md" in l) and l.strip() != "@AGENTS.md":
-            if _ENG in l.lower() or delete or "AI-Workspace/AGENTS.md" in l:
+        if (_FLAG_RE.search(l) or _OLD_WS_AGENTS in l) and l.strip() != "@AGENTS.md":
+            if _ENG in l.lower() or delete or _OLD_WS_AGENTS in l:
                 plan.flagged.append(l.rstrip())
     plan.status = "migrate"
     plan.exception = plan.manual

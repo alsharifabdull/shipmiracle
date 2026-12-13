@@ -9,6 +9,15 @@ def check(n, c, info=""):
     if not c: fails.append(n)
 t = tempfile.mkdtemp(); env = dict(os.environ, SHIPMIRACLE_BG_LOG=t + "/bg.log")
 r = subprocess.run([sys.executable, WS + "/bin/shipm-bg", "1", "--", "sh", "-c", "exit 3"], env=env); check("exit code of the command is passed through", r.returncode == 3, r.returncode)
+def bg(*a):
+    return subprocess.run([sys.executable, WS + "/bin/shipm-bg", *a], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+for flag in ("--help", "-h"):
+    r = bg(flag); check("shipm-bg %s: prints the help text and exits 0" % flag, r.returncode == 0 and "shipm-bg MINUTES -- COMMAND" in r.stdout and "124" in r.stdout and "Traceback" not in r.stderr, (r.returncode, r.stdout[:80], r.stderr[:80]))
+r = bg("--help", "--", "touch", t + "/ran"); check("shipm-bg --help is help even with other arguments (the command is not run)", r.returncode == 0 and "shipm-bg MINUTES" in r.stdout and not os.path.exists(t + "/ran"), (r.returncode, r.stdout[:60]))
+for bad in ("abc", "1x", "nan", "inf", "-5", "0"):
+    r = bg(bad, "--", "echo", "hi"); check("shipm-bg minutes %r: usage line, exit 2, no traceback, the command is not run" % bad, r.returncode == 2 and "usage: shipm-bg" in r.stderr and "Traceback" not in r.stderr and "hi" not in r.stdout, (r.returncode, r.stderr[:100]))
+r = bg(); check("shipm-bg with no arguments: usage line, exit 2 (as before)", r.returncode == 2 and "usage: shipm-bg" in r.stderr, (r.returncode, r.stderr[:80]))
+r = bg("2", "--", "sh", "-c", "exit 0"); check("a good minutes value still runs the command", r.returncode == 0, (r.returncode, r.stderr[:80]))
 MARK = "30.%d" % os.getpid()   # unique: other processes may also run sleep 30
 _res = {}
 def _bg():

@@ -2,11 +2,21 @@
 """shipm-bg MINUTES -- COMMAND [ARGS...] — run a long job with a deadline (macOS has no `timeout`).
 Starts COMMAND in its own process group, logs start/end to ~/.local/state/shipmiracle/bg.log, and ends the whole group
 (TERM, then KILL after 10 s) when MINUTES pass. Exit code is the command's, or 124 on timeout. Default deadline 120."""
-import os, signal, subprocess, sys, time
+import math, os, signal, subprocess, sys, time
+USAGE = "usage: shipm-bg MINUTES -- COMMAND [ARGS...]"
 a = sys.argv[1:]
+if a[:1] in (["-h"], ["--help"]):
+    print(__doc__.strip()); sys.exit(0)
 if "--" not in a or a.index("--") > 1 or len(a) < 3:
-    sys.exit("usage: shipm-bg MINUTES -- COMMAND [ARGS...]")
-i = a.index("--"); mins = float(a[0]) if i == 1 else 120.0; cmd = a[i + 1:]
+    print(USAGE, file=sys.stderr); sys.exit(2)
+i = a.index("--")
+try:
+    mins = float(a[0]) if i == 1 else 120.0
+    if not math.isfinite(mins) or mins <= 0:
+        raise ValueError(a[0])
+except ValueError:
+    print(USAGE + "   (MINUTES must be a number above 0, for example 90)", file=sys.stderr); sys.exit(2)
+cmd = a[i + 1:]
 log = os.path.expanduser(os.environ.get("SHIPMIRACLE_BG_LOG", "~/.local/state/shipmiracle/bg.log")); os.makedirs(os.path.dirname(log), exist_ok=True)
 def note(s):
     try: open(log, "a").write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} pid={os.getpid()} {s}\n")

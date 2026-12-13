@@ -2,7 +2,7 @@
   "name": "shipmiracle-panel",
   "displayName": "Shipmiracle",
   "description": "Every project at a glance: state, active agents, token use, plan meters; open, create and manage projects.",
-  "version": "0.5.2",
+  "version": "0.5.5",
   "publisher": "shipmiracle",
   "engines": {
     "vscode": "^1.80.0"

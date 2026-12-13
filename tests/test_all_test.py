@@ -371,6 +371,21 @@ ad = tempfile.mkdtemp()
 open(os.path.join(ad, "bad_test.py"), "w").write("print('PASS a')\nprint('FAIL always')\nraise SystemExit(1)\n")
 code, out = run(ad, "--retry-failed")
 check("--retry-failed: a suite that fails again stays failed (exit 1, no flaky)", code == 1 and "bad_test.py: failed again on retry" in out and "TOTAL: suites 1, passed 1, failed 1" in out and "flaky" not in out.split("TOTAL")[-1], out)
+# diagnostics: the FAIL lines of a suite that stays failed are printed (max 10, each cut to 400 chars) in the retry section and in the end summary, even when the last 5 lines are all PASS
+fd2 = tempfile.mkdtemp()
+open(os.path.join(fd2, "many_test.py"), "w").write("for i in range(12):\n    print('FAIL case %d :: ' % i + 'x' * 500)\nfor i in range(6):\n    print('PASS tail %d' % i)\nraise SystemExit(1)\n")
+code, out = run(fd2, "--retry-failed")
+summary = out.split("many_test.py: last 5 lines ---")[-1]
+fail_in_summary = [l for l in summary.split("--- many_test.py: FAIL lines")[-1].splitlines() if l.startswith("FAIL case")]
+check("diagnostics: summary prints the FAIL lines of a suite that stays failed, max 10, each cut to 400 chars",
+      code == 1 and "--- many_test.py: FAIL lines (max 10, each cut to 400 chars) ---" in out and len(fail_in_summary) == 10 and all(len(l) == 400 for l in fail_in_summary)
+      and fail_in_summary[0].startswith("FAIL case 0 ::") and "... and 2 more FAIL line(s)" in summary and "FAIL case 10 ::" not in summary, out[-2500:])
+retry_part = out.split("RETRY:")[-1].split("--- many_test.py: last 5 lines")[0]
+check("diagnostics: the retry section shows the FAIL lines of the failed retry too (same limits)",
+      "many_test.py: failed again on retry" in retry_part and len([l for l in retry_part.splitlines() if l.strip().startswith("FAIL case")]) == 10 and "... and 2 more FAIL line(s)" in retry_part, retry_part[-1500:])
+code, out = run(fd2)
+check("diagnostics: also without --retry-failed (plain failed suite)", code == 1 and "--- many_test.py: FAIL lines" in out and out.count("FAIL case") == 10, out[-1500:])
+check("diagnostics: a passing or flaky suite prints no FAIL-lines block", "FAIL lines (max" not in run(fd, "--retry-failed")[1])
 zd = tempfile.mkdtemp()
 open(os.path.join(zd, "zero_test.py"), "w").write("raise SystemExit(0)\n")
 code, out = run(zd, "--retry-failed")

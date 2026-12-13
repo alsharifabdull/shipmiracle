@@ -146,7 +146,8 @@ OUT = TMP / "outside"; (OUT / ".claude/agents").mkdir(parents=True); (OUT / ".cl
 (OUT / ".agents/borrowed.json").write_text(json.dumps({"entries": [entry("catalog:agent:ghost", "agent", ".claude/agents/ghost.md")]}))
 os.symlink(str(OUT), DEV / "linked")
 (HOME / "Developer" / "decoy" / ".claude/agents").mkdir(parents=True, exist_ok=True); (HOME / "Developer/decoy/.claude/agents/decoy.md").write_text("x")
-project("AI-Workspace", agents=["wsagent"]); project("p1", agents=["real"])
+project("engine-clone", agents=["wsagent"]); project("p1", agents=["real"])
+for _f in ("bin/shipm", "shipmiracle/__init__.py"): (DEV / "engine-clone" / _f).parent.mkdir(parents=True, exist_ok=True); (DEV / "engine-clone" / _f).write_text("x")      # another Shipmiracle checkout in the projects folder is not a project
 r = cand()
 check("a symlinked project folder, the workspace folder and folders outside the projects folder are not read", [x["name"] for x in r["rows"]] == ["real"] and r["borrowed"] == 0, r["rows"])
 

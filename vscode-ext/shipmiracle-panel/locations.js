@@ -25,4 +25,16 @@ function isProtected(name, dir) {
   return Object.values(ps).some(e => e && e.name === name && (e.protected === true || e.role === 'workspace' || e.role === 'public-engine'));
 }
 
-module.exports = { CONFIG_DIR, DEV, WS, isHub, isProtected };
+// The engine checkout is the tool, not one of the user's projects, so the project list leaves it out (same rule as shipmiracle/projects.py engine_keys / show_engine):
+// engine folders = config engine.dir, the panel's WS test override, this extension's own folder two levels up when it is an engine checkout, and <dev>/shipmiracle when it
+// looks like one (shipmiracle/__init__.py and bin/shipm). Config `projects.show_engine: true` (shipm config set projects.show_engine true) lists it like any project.
+// Read on every call (a cheap capped read of config.json), so the setting takes effect at the next refresh.
+const looksLikeEngine = d => { try { return fs.statSync(path.join(d, 'shipmiracle', '__init__.py')).isFile() && fs.statSync(path.join(d, 'bin', 'shipm')).isFile(); } catch (e) { return false; } };
+const showEngine = () => { const c = jsonOrNull(path.join(CONFIG_DIR, 'config.json')); return !!c && typeof c === 'object' && c['projects.show_engine'] === true; };
+function engineDirs(dev) {
+  const own = path.resolve(__dirname, '..', '..');
+  const c = [cfgPath('engine.dir'), testEnv('SHIPMIRACLE_EXT_WS'), looksLikeEngine(own) ? own : null, looksLikeEngine(path.join(dev, 'shipmiracle')) ? path.join(dev, 'shipmiracle') : null];
+  return c.filter(Boolean).map(realOr);
+}
+
+module.exports = { CONFIG_DIR, DEV, WS, isHub, isProtected, engineDirs, showEngine };

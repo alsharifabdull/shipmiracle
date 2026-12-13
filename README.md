@@ -123,7 +123,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 | **Setup tab** | The `shipm init --check` list with Fix, Skip, Re-check. |
 | **Timeline and releases** | Last release, changes since, History. |
 | **Ask aside** | A side question without leaving your chat. |
-| **Prefilled, never run** | You read and run each command. |
+| **You stay in control** | Most buttons only type the command into a terminal for you to read and run. Setup's Fix, Skip and Quick setup run after your click. |
 
 </details>
 
@@ -164,7 +164,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 | **Hard stops** | A public push or deploy waits for you. |
 | **A push check** | An offline pre-push guard applies your registry rules. |
 | **Owner commands stay out of chat** | Setup and uninstall refuse to run in a chat. |
-| **Local, and masked** | No network calls of its own. Secrets are masked. |
+| **Local, and masked** | No network calls by default. Secrets are masked. |
 | **Hooks fail open** | A missing hook shows "gate OFF" instead of failing. |
 
 </details>
@@ -224,7 +224,7 @@ cd ~/Developer/shipmiracle
 ./bin/shipm init
 ```
 
-`shipm init` is guided and safe to re-run: a step that is already done does nothing. Only looking? `shipm init --check` only reports (read only);
+`shipm init` is guided and safe to re-run: a step that is already done does nothing. Only looking? `./bin/shipm init --check` only reports (read only);
 `shipm init --check --json` prints the same as data. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Requirements
@@ -335,7 +335,7 @@ clone (it prints the `rm -rf` line for you to run yourself). Details: [docs/UNIN
 
 ## Safety model
 
-- **Everything is local.** No secrets or API keys are stored; setup never asks for one. Shipmiracle makes no network calls of its own.
+- **Everything is local.** No secrets or API keys are stored; setup never asks for one. Out of the box Shipmiracle makes no network calls of its own. The few optional features that can reach a server are named in [docs/PRIVACY.md](docs/PRIVACY.md#what-leaves-your-machine) (the awake guard's internet check is off until you turn it on).
 - **Your OK is yours.** An approval counts only when you write it yourself. Owner commands (setup, uninstall, anything that changes configuration) refuse to run inside a Claude chat.
 - **Hard stops.** Autopilot runs in bounded runs; at a hard stop (a public push, a deploy) it pauses and waits for you.
 - **A flow gate** in the hooks says what was skipped. The level starts at `warn` (it says what was skipped; it does not refuse). Raise it to enforce.
@@ -381,7 +381,7 @@ No. It drives Claude Code with the login you already have.
 <details>
 <summary><b>Does it send my code anywhere?</b></summary>
 
-No. It runs locally and makes no network calls of its own. It runs `git`, `gh`, `claude` and `code`, which you already use. See [docs/PRIVACY.md](docs/PRIVACY.md).
+No. Out of the box it makes no network calls of its own. It runs `git`, `gh`, `claude` and `code`, which you already use. Optional features that can reach a server are off or run only when you ask: the awake guard's internet check (`guard.network_probe`, off) and `bin/skills-sync --online`. See [docs/PRIVACY.md](docs/PRIVACY.md#what-leaves-your-machine).
 
 </details>
 

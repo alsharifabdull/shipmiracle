@@ -53,7 +53,10 @@ run(); check("recovers on the next run", "error" not in ci()["flaky"])
 run(); check("a repo with no runs is not a failure", ci()["bad"]["conclusion"] == "" and ci()["bad"]["status"] == "none")
 # gh missing from PATH but present in an extra dir (SHIPMIRACLE_GH_PATHS); no SHIPMIRACLE_GH override
 extra = tmp / "extra"; extra.mkdir(); (extra / "gh").write_text(gh.read_text()); (extra / "gh").chmod(0o755)
-bare = dict(os.environ, SHIPMIRACLE_STATE=str(state), SHIPMIRACLE_DEV=str(dev), PATH="/usr/bin:/bin")
+# PATH for the "gh absent" runs: a folder holding only git (and the sed/cat the fake gh script calls). Not /usr/bin:/bin, because a hosted Ubuntu runner has a real /usr/bin/gh (and so may any developer machine), which is then not "absent".
+import shutil as _sh
+slim = tmp / "slim"; slim.mkdir(); [(slim / _n).symlink_to(_sh.which(_n)) for _n in ("git", "sed", "cat")]
+bare = dict(os.environ, SHIPMIRACLE_STATE=str(state), SHIPMIRACLE_DEV=str(dev), PATH=str(slim))
 bare.pop("SHIPMIRACLE_GH", None)
 def run_bare(paths):
     return subprocess.run([sys.executable, str(ws / "bin/ci-status")], env=dict(bare, SHIPMIRACLE_GH_PATHS=paths), capture_output=True, text=True)

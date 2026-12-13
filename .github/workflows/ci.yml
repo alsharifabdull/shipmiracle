@@ -16,22 +16,32 @@ jobs:
     # macOS is first-class (used daily); Linux is experimental (tested here and in a local container: bin/test-linux). Python 3.9 is the floor, 3.12 the current.
     name: test (${{ matrix.os }}, python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 75      # a full macOS run takes about 45 minutes; a hung job must not burn hours
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.12"]
+        # ubuntu-latest is now Ubuntu 26.04, which has no Python 3.9 build for setup-python (nothing to download: "version 3.9 ... was not found for Ubuntu 26.04").
+        # The 3.9 floor is still tested on Linux, on the last image that carries it; the current Python runs on ubuntu-latest. macOS keeps both. Drop the pin when the floor moves past 3.9.
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"        # a pinned major, not the floating alias lts/*; change it here on purpose (DECISIONS 2026-10-22 D9 m8)
       - name: Fingerprint the runner's real settings (before)
+        id: fingerprint_before
         run: |
           set -eu
           mkdir -p "$HOME/.claude" "$HOME/.config/shipmiracle"
@@ -55,7 +65,8 @@ jobs:
           # A shared runner is noisy; the retry never turns a real failure into a pass.
           SHIPMIRACLE_TEST=1 bin/test-all --retry-failed
       - name: Fail if a test changed the runner's real settings (after)
-        if: always()
+        # always() so it runs after a failed test run; but only when the "before" fingerprint was really taken (a setup failure earlier would otherwise end in a misleading FAIL here).
+        if: ${{ always() && steps.fingerprint_before.outcome == 'success' }}
         run: |
           set -eu
           { find "$HOME/.claude" -maxdepth 1 -name 'settings*.json' -type f; find "$HOME/.config/shipmiracle" -type f; } | sort | while IFS= read -r f; do shasum -a 256 "$f"; done > "$RUNNER_TEMP/real-after.sha"
@@ -71,7 +82,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Native Windows refuses with the WSL2 message
@@ -87,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.9"
       - name: Install gitleaks
@@ -99,8 +110,18 @@ jobs:
           found=$(find . \( -name '__pycache__' -o -name '*.pyc' \) -print | head -n 5)
           if [ -n "$found" ]; then echo "FAIL: bytecode exists before the scan:"; echo "$found"; exit 1; fi
           echo "no bytecode in the checkout"
-      - name: Scan the tree
-        run: bin/shipm release-check --tree . --no-denylist --require-gitleaks
+      - name: Scan a clean copy of the tree
+        # The launcher runs python with -I, which ignores PYTHONDONTWRITEBYTECODE, so running the tool writes shipmiracle/__pycache__/*.pyc into the checkout. The scan therefore reads a copy made right after the
+        # "no bytecode" check above (the tool's own bytecode lands in the checkout, never in the scanned copy). Nothing is weakened: the copy holds every file but .git (which the scan never reads either), and the same flags run.
+        run: |
+          set -eu
+          scan_tree="$RUNNER_TEMP/scan-tree"
+          rm -rf "$scan_tree"
+          mkdir "$scan_tree"
+          tar --exclude=./.git -cf - . | tar -xf - -C "$scan_tree"
+          found=$(find "$scan_tree" \( -name '__pycache__' -o -name '*.pyc' \) -print | head -n 5)
+          if [ -n "$found" ]; then echo "FAIL: bytecode in the copy to scan:"; echo "$found"; exit 1; fi
+          bin/shipm release-check --tree "$scan_tree" --no-denylist --require-gitleaks
 
   shellcheck:
     runs-on: macos-latest

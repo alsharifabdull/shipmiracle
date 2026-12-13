@@ -10,7 +10,7 @@ const { execFile } = require('child_process');
 const HOME = os.homedir();
 // Test-only overrides (tests/data_flow_test.js). Not SHIPMIRACLE_WS / SHIPMIRACLE_STATE: the Claude hooks read those.
 const testEnv = k => process.env.SHIPMIRACLE_TEST === '1' ? process.env[k] : undefined;     // test-only overrides (SHIPMIRACLE_EXT_*) are read only when SHIPMIRACLE_TEST=1
-const { DEV, WS, isHub, isProtected } = require('./locations');
+const { DEV, WS, isHub, isProtected, engineDirs, showEngine } = require('./locations');
 const REPORTS = require('./reports');                        // Reports tab: the index <state>/v1/reports/index.json, read-only and size-capped
 const DETAIL = require('./detail');
 const TIDYX = require('./tidyx');                          // G2: the weekly tidy report (<state>/v1/tidy.json), cleaned and re-checked here; the card is drawn by tidyx.js
@@ -538,8 +538,24 @@ function flowOf(i) {
 function verdictMode(cfg) {                                       // gate.verdict in config/flow.json, default legacy (the gate's env override SHIPMIRACLE_FLOW_VERDICT is not visible to the panel)
   const g = cfg && cfg.gate && cfg.gate.verdict; return g === 'strict' ? 'strict' : 'legacy';
 }
-function listProjectNames(dev) {                                  // the project rule: direct child of dev, not dot-named, with .git (same as shipmiracle/projects.py)
-  try { return fs.readdirSync(dev).filter(n => !n.startsWith('.') && fs.existsSync(path.join(dev, n, '.git'))); } catch (e) { return []; /* no folder */ }
+// Path comparison key, like shipmiracle/paths.py fold(): case-insensitive and NFC on macOS and on a WSL Windows drive (/mnt/<letter>), exact case elsewhere.
+const IS_WSL = process.platform === 'linux' && /microsoft/i.test(os.release());
+const foldPath = p => (process.platform === 'darwin' || (IS_WSL && /^\/mnt\/[A-Za-z](\/|$)/.test(p))) ? p.normalize('NFC').toLowerCase() : p;
+// The project rule: direct child of dev, not dot-named, with .git, and ONE name per folder (same as shipmiracle/projects.py names()): a second name for a folder that is
+// already listed (a symlink alias, or a case variant on a case-insensitive disk) is the same project, so it is not a second card. The real folder wins over a symlink; two
+// symlinks: the first by name. Two different folders with look-alike names (ALJUF-Deploy / aljuf_deploy) stay two cards: they are two projects.
+function listProjectNames(dev) {
+  let names; try { names = fs.readdirSync(dev).filter(n => !n.startsWith('.') && fs.existsSync(path.join(dev, n, '.git'))).sort(); } catch (e) { return []; /* no folder */ }
+  const kept = new Map();
+  const hide = showEngine() ? new Set() : new Set(engineDirs(dev).map(foldPath));     // the engine checkout is the tool, not a project (locations.js engineDirs; config projects.show_engine lists it)
+  for (const n of names) {
+    const dir = path.join(dev, n); let key = dir, link = false;
+    try { key = foldPath(fs.realpathSync(dir)); link = fs.lstatSync(dir).isSymbolicLink(); } catch (e) { /* unreadable: keep it under its own path */ }
+    if (hide.has(key)) continue;
+    const old = kept.get(key);
+    if (!old || (old.link && !link)) kept.set(key, { n, link });
+  }
+  return [...kept.values()].map(x => x.n).sort();
 }
 
 // ---- F9 quiet fact (UX addendum 5c): "no new step for N min" while the chat is working. PROGRESS = the newest of a stage change, a flow step, a report written, a commit, a STATUS change,

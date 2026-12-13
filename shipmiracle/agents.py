@@ -1020,7 +1020,7 @@ def vendor(project=None, all_projects=False, ws=None) -> List[dict]:
             meta = _agent_meta(d)
             registry.activate(p.id, n, meta["sha256"], meta["role"])
         try:
-            rep["committed"] = _commit(p.path, [".claude/agents"], "Team vendored from AI-Workspace (rollback copy of the user-level team)")
+            rep["committed"] = _commit(p.path, [".claude/agents"], "Team vendored from the Shipmiracle folder (rollback copy of the user-level team)")
         except (SafetyError, OSError, subprocess.SubprocessError) as e:
             for f, b in before.items():                     # the commit failed: restore what was there
                 if b is None:

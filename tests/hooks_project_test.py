@@ -169,7 +169,9 @@ def rendered(script):
 
 
 def run_legacy(script, stdin, proj, extra=None, args=(), timeout=60):
-    env = {"PATH": BASE_PATH, "HOME": str(HOME), "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "CLAUDE_PROJECT_DIR": str(proj), "GIT_CONFIG_NOSYSTEM": "1"}
+    # PYTHONUTF8=0: the legacy scripts run `python3 -c 'json.load(sys.stdin)'` from PATH (Homebrew's first). Since Python 3.15 UTF-8 mode is the default and stdin then uses surrogateescape, so invalid UTF-8 on stdin parses
+    # instead of raising and the oracle's answer changes with whichever python3 the machine has (GitHub's macOS image). The recorded behaviour is the strict-decoding one; pin it (documented switch, works on 3.9 to 3.15).
+    env = {"PATH": BASE_PATH, "HOME": str(HOME), "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "PYTHONUTF8": "0", "CLAUDE_PROJECT_DIR": str(proj), "GIT_CONFIG_NOSYSTEM": "1"}
     for k, v in (extra or {}).items():
         if v is None:
             env.pop(k, None)

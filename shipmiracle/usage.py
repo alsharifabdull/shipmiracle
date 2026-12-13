@@ -354,8 +354,8 @@ def _projects(dev: Path, ws: Path) -> List[Path]:
                 continue
         except OSError:
             continue
-        if n == "AI-Workspace" or os.path.realpath(str(p)) == ws_real:
-            continue
+        if os.path.realpath(str(p)) == ws_real or ((p / "bin" / "shipm").is_file() and (p / "shipmiracle" / "__init__.py").is_file()):
+            continue        # the workspace and any other Shipmiracle engine checkout (a main checkout next to a worktree) are not projects
         out.append(p)
     return out
 

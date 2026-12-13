@@ -48,7 +48,9 @@ const time = async f => { const t = process.hrtime.bigint(); const v = await f()
   const p1 = [], d1 = [], c1 = [];
   for (let i = 0; i < 5; i++) {
     await S.load(f, 315, '?tab=projects', 900);
-    const m = await S.ev(`(() => { const p = performance.getEntriesByType('paint'), n = performance.getEntriesByType('navigation')[0]; return { fcp: (p.find(x => x.name === 'first-contentful-paint') || {}).startTime || -1, dcl: n.domContentLoadedEventEnd, cards: document.querySelectorAll('.card').length, rows: document.querySelectorAll('.rrow').length }; })()`);
+    // S.load only sleeps 450 ms; on a slow or GPU-less runner headless Chrome can take longer to present its first frame, so the timeline has no first-contentful-paint yet and the sample reads -1 (GitHub macOS: [-1,-1,-1,60,44]).
+    // Wait (up to 3 s, nudging a frame each 50 ms) until the entry exists; its startTime is when the paint really happened, so the number is still a true measurement and the 150 ms x CI factor budget is unchanged.
+    const m = await S.ev(`(async () => { const has = () => performance.getEntriesByType('paint').some(x => x.name === 'first-contentful-paint'); for (let i = 0; i < 60 && !has(); i++) await new Promise(r => { requestAnimationFrame(() => r()); setTimeout(r, 50); }); const p = performance.getEntriesByType('paint'), n = performance.getEntriesByType('navigation')[0]; return { fcp: (p.find(x => x.name === 'first-contentful-paint') || {}).startTime || -1, dcl: n.domContentLoadedEventEnd, cards: document.querySelectorAll('.card').length, rows: document.querySelectorAll('.rrow').length }; })()`);
     p1.push(m.fcp); d1.push(m.dcl); c1.push(m.cards);
   }
   if (!paints.length || fcpMed(p1) < fcpMed(paints)) { paints = p1; dcl = d1; cards = c1; }

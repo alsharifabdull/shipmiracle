@@ -60,7 +60,7 @@ echo "OWNER STEP (not run from here): in a terminal run   shipm agents install -
 if [[ "$layout" != userlevel ]]; then
   echo "Rolling it out to every project (legacy layout)…"
   for d in "$HOME"/Developer/*/; do
-    d=${d%/}; [[ -d "$d" && ! -L "$d" && "$(basename "$d")" != AI-Workspace ]] || continue
+    d=${d%/}; [[ -d "$d" && ! -L "$d" ]] || continue; [[ -f "$d/bin/shipm" && -d "$d/shipmiracle" ]] && continue   # a Shipmiracle engine checkout (found by its files, not its folder name) is not a project
     "$WS/bin/apply-template" "$d" | grep -E "agents/$role|agents/${role//-/_}" || true
   done
 fi

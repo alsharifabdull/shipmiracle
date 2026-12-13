@@ -208,7 +208,7 @@ CFG.write_text("{}")
 # ---- review remediation A: switch keys, reporter.model, legacy hook scripts ----
 CFG.write_text("{}")
 check("A defaults: tokens.nudge off, agents.maxTurns on, prefix.trim on, guard.jobs off, reporter.model haiku (= the pin of agents/claude/reporter.md)",
-      config.get("tokens.nudge") is False and config.get("agents.maxTurns") is True and config.get("prefix.trim") is True and config.get("guard.jobs") is False
+      config.get("tokens.nudge") is False and config.get("agents.maxTurns") is True and config.get("prefix.trim") is True and config.get("guard.jobs") is False and config.get("guard.network_probe") is False
       and config.get("reporter.model") == "haiku" and "model: haiku" in (ROOT / "agents" / "claude" / "reporter.md").read_text())
 config.set("reporter.model", "Sonnet"); config.set("agents.maxTurns", "off"); config.set("prefix.trim", "off")
 check("A set: reporter.model normalised, bools stored", config.get("reporter.model") == "sonnet" and config.get("agents.maxTurns") is False and config.get("prefix.trim") is False)

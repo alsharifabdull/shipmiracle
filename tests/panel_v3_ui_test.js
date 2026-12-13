@@ -525,13 +525,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check(T + 'Ask aside click on the disabled button posts nothing', m2.length === 0, JSON.stringify(m2));
     // narrow cards: the button hides, the same action sits in the ⋯ menu
     const vis = async () => ev(`(() => { const c = document.querySelector('.card[data-dir="/x/chat-app"]'); return { btn: c.querySelector('.btn.aside').getClientRects().length > 0, item: c.querySelector('.mi.askmi').getClientRects().length > 0 }; })()`);
-    const w360 = await vis(); await size(315); await sleep(80); const w315 = await vis(); await size(280); await sleep(120); const w280 = await vis();
-    check(T + 'width rule: >= 300 px the card shows the quiet button (menu item hidden), narrower the button is hidden and the menu has "Ask aside"', w360.btn && !w360.item && w315.btn && !w315.item && !w280.btn, JSON.stringify([w360, w315, w280]));
+    const w360 = await vis(); await size(315); await sleep(80); const w315 = await vis(); await size(280); await sleep(120); const w280 = await vis(); await size(260); await sleep(120); const w260 = await vis(); await size(240); await sleep(120); const w240 = await vis();
+    check(T + 'width rule: >= 260 px the card shows the quiet button (menu item hidden), narrower (240 px) the button is hidden and the menu has "Ask aside" (tests/ask_aside_ui_test.js has the full width table)', w360.btn && !w360.item && w315.btn && !w315.item && w280.btn && !w280.item && w260.btn && !w260.item && !w240.btn, JSON.stringify([w360, w315, w280, w260, w240]));
     await ev(`document.querySelector('.card[data-dir="/x/chat-app"] .btn.more').click()`); await sleep(60);
     const mi = await ev(`(() => { const i = document.querySelector('.card[data-dir="/x/chat-app"] .mi.askmi'), j = document.querySelector('.card[data-dir="/x/nochat-app"] .mi.askmi'); return { vis: i.getClientRects().length > 0, txt: i.textContent, title: i.title, role: i.getAttribute('role'), offOther: j.disabled, otherTitle: j.title }; })()`);
-    check(T + 'narrow: the ⋯ menu item "Ask aside" is visible with the tooltip; on a project without a chat it is disabled with the reason', mi.vis && mi.txt === 'Ask aside' && mi.title === TIP && mi.role === 'menuitem' && mi.offOther && /^Open the nochat-app chat first/.test(mi.otherTitle), JSON.stringify(mi));
+    check(T + 'narrow (240 px): the ⋯ menu item "Ask aside" is visible with the tooltip; on a project without a chat it is disabled with the reason', mi.vis && mi.txt === 'Ask aside' && mi.title === TIP && mi.role === 'menuitem' && mi.offOther && /^Open the nochat-app chat first/.test(mi.otherTitle), JSON.stringify(mi));
     const m3 = await post(`document.querySelector('.card[data-dir="/x/chat-app"] .mi.askmi').click()`);
     check(T + 'narrow: the menu item posts the same {type:"ask", op:"aside", project} and closes the menu', JSON.stringify(m3) === JSON.stringify([{ type: 'ask', op: 'aside', project: 'chat-app' }]) && await ev(`document.querySelector('.menu:not([hidden])') === null`), JSON.stringify(m3));
+    await size(280); await sleep(120);
     check(T + 'narrow 280 px: no horizontal scroll, targets >= 22 px, contrast >= 4.5:1 (enabled controls)', await ev(noHScroll) && (await ev(TARGETS)).length === 0 && (await ev(TXT_IN('.card .btns *, .askcard *, .menu *'))).every(x => x.ratio >= 4.5), JSON.stringify([await ev(TARGETS), (await ev(TXT_IN('.card .btns *, .askcard *'))).filter(x => x.ratio < 4.5)]));
     await size(315); await sleep(80);
 

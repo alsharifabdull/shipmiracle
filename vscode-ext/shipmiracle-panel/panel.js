@@ -35,19 +35,7 @@ function meter(m) {
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const mdl = m => cap(String(m || '').trim().split(/\s+/)[0]);                           // "sonnet" -> "Sonnet", "Opus 5.5" -> "Opus"
 const STEPS = [['scope', 'Scope'], ['plan', 'Plan'], ['ok', 'OK'], ['build', 'Build'], ['qa', 'QA'], ['review', 'Review']];
-const LEVEL = {
-  strict: ['strict', 'Gate level strict: the gate refuses skipped steps (plan by the architect, tests before done).', 'warn'],
-  warn: ['warn', 'Gate level warn: the gate only tells the chat about skipped steps; it refuses nothing.', 'strict'],
-  off: ['gate off', 'Gate off: no team-flow check for this project.', '']
-};
 const gateBlocks = p => !!(p.flow && p.flow.integrity) && p.level !== 'warn' && p.level !== 'off';   // a changed gate file blocks only at strict
-function levelPill(p, ls) {
-  const L = LEVEL[p.level]; if (!L) return '';
-  const [text, tip, to] = L, cls = `chip lvl lvs-${p.level}`;
-  if (!to) return `<span class="${cls}" title="${esc(tip + (ls && ls.why ? ' ' + ls.why : ''))}">${text}</span>`;
-  if (ls && ls.ok && !p.held) return `<button class="${cls}" data-level="${esc(p.name)}" data-to="${to}" data-sure="Sure? Switch to ${to}" aria-label="Gate level ${text} for ${esc(p.name)}. Press to switch to ${to}" title="${esc(tip + ' Click to switch to ' + to + '.')}">${text}</button>`;
-  return `<span class="${cls}" title="${esc(tip + (ls && ls.why ? ' ' + ls.why : ''))}">${text}</span>`;
-}
 function frozenMin(p) {                                    // minutes without activity when the chat looks frozen, '' when frozen but unknown, null when not frozen
   if (p.live && p.live.phase === 'stalled') return Math.max(1, Math.round((p.live.idle || 0) / 60));
   const h = (p.health || []).find(i => /^(frozen_|job_frozen)/.test(i.kind || ''));
@@ -215,7 +203,7 @@ function primaryOf(p, st, cap) {                           // exactly one; first
   if (st.id === 'integrity' || st.id === 'frozen') { const h = (p.health || []).find(i => /^(frozen_|job_frozen)/.test(i.kind || '')); return P('fix', t('btn.fix'), `data-hopen="${esc(st.id === 'frozen' && h ? h.id : '-')}"`); }
   if (st.id === 'limit') { const tm = limitTime(p); return P('wait', tm ? t('btn.wait', { time: tm }) : t('btn.waitUnknown'), '', true); }
   if (q && !ci.active) return P('start', t('btn.start', { cr: q.id }), `data-act="start" data-cr="${esc(q.id)}"`);
-  return P('open', t('btn.open'), 'data-act="open"');
+  return p.chatOpen ? P('open', t('btn.show'), 'data-act="open"', false, t('btnTip.show')) : P('open', t('btn.open'), 'data-act="open"');   // a chat is already open: the button shows it (a grey "chat open" chip next to "Open chat" read like two open-chat buttons)
 }
 // Seven marks. s = done | cur | wait | fail | blk | skip | next. ms.cur = index of the step the request is at (-1 when none). Dots only: no box, no tint round a step (owner, 21 Oct).
 function marksOf(p, st) {
@@ -383,14 +371,14 @@ function decideBox(p, st) {
     <div class="nhint">${esc(t('decide.why'))}</div>
     ${ok ? `<div class="nhint">${esc(t('decide.allowLead'))}</div><code class="chcmd" data-dcmd dir="ltr">shipm autopilot allow ${esc(id)} --project ${nm}</code>` : `<div class="nhint">${esc(t('decide.noId'))}</div>`}
     <div class="brow">${ok ? `<button class="btn go" data-act="allowterm" data-project="${nm}" title="${esc(t('decide.allowTip'))}">${esc(t('decide.allowBtn'))}</button>` : '<span></span>'}<button class="btn stopq" data-act="ap" data-to="guided" data-project="${nm}" data-sure="${esc(t('run.stopSure'))}" title="${esc(t('run.stopTip'))}">${esc(t('run.stop'))}</button></div>
-    <div class="frow"><button class="btn" data-act="open" title="${esc(t('decide.allowChat', { id }))}">${esc(t('decide.chat'))}</button><button class="btn quiet" data-act="dclose">${esc(t('decide.close'))}</button></div></div>`;
+    <div class="frow"><button class="btn" data-act="open" title="${esc(t('decide.allowChat', { id }))}">${esc(t(p.chatOpen ? 'decide.show' : 'decide.chat'))}</button><button class="btn quiet" data-act="dclose">${esc(t('decide.close'))}</button></div></div>`;
 }
 function apWaitRow(p) {
   const w = p.apWait; if (!w) return '';
   const detail = w.kind === 'full' ? t('autopilot.waitFull') : w.kind === 'back' ? t('autopilot.waitBack') : t('autopilot.waitLevel', { to: w.to });
   return `<div class="apwait" role="status" title="${esc(t('autopilot.waitTip'))}">${svg('spin', 'spinning accent')}<span><b>${esc(t('autopilot.waitTitle'))}</b> ${esc(detail)}</span><button class="btn" data-act="showterm" data-project="${esc(p.name)}">${esc(t('autopilot.waitOpen'))}</button></div>`;
 }
-// ---- Ask aside (F3): types `/btw ` into the project's chat WITHOUT Enter. Quiet button on the card (hidden below 300 px) and a ⋯ item (shown there). Disabled with the reason when no chat is open.
+// ---- Ask aside (F3): types `/btw ` into the project's chat WITHOUT Enter. Quiet button on the card (hidden below 260 px) and a ⋯ item (shown there). Disabled with the reason when no chat is open.
 function asideOff(p) { return !p.chatOpen ? t('ask.asideNoChat', { project: p.name }) : ''; }
 function asideTitle(p) { const off = asideOff(p); return off ? off + ' ' + t('ask.asideTip') : t('ask.asideTip'); }
 function asideBtn(p) {
@@ -401,7 +389,7 @@ function menuHtml(p, st, i) {
   const hasCtx = p.context && (p.context.level === 'soft' || p.context.level === 'strong'), busy = p.state === 'working' || p.state === 'needs-input' || (p.agents || []).length > 0, h = p.handoff;
   const it = (label, attrs, o = {}) => `<button class="mi" role="menuitem" tabindex="-1" ${attrs}${o.disabled ? ' disabled' : ''}${o.title ? ` title="${esc(o.title)}"` : ''}>${esc(label)}${o.dot ? '<span class="mdot" aria-hidden="true"></span>' : ''}</button>`;
   const rest = crInfo(p).open.slice(2), nm = esc(p.name);
-  const items = [it(t('menu.open'), 'data-act="open"')];
+  const items = [it(t(p.chatOpen ? 'menu.show' : 'menu.open'), 'data-act="open"')];
   if (st.id === 'cpause') {
     const cp = S.cpause[p.autopilot.reason];
     if (cp && cp.drop && p.autopilot.cr) items.push(it(t('cwait.drop', { cr: p.autopilot.cr }), `data-act="cverb" data-verb="drop" data-cr="${esc(p.autopilot.cr)}" data-project="${nm}" data-sure="${esc(t('run.stopSure'))}"`));
@@ -426,7 +414,6 @@ function card(p, ls, i = 0, wk = null, cap = false) {
   const [ic, tone] = STATE[p.state] || STATE.idle, t0 = p.tokens, now = Date.now() / 1000, v3 = !!p.playbook, ci = crInfo(p), a = ci.active;
   const st = stateOf(p), pr = primaryOf(p, st, cap), ms = v3 ? marksOf(p, st) : null, ap = p.autopilot, cx = cOf(p);
   const chips = [];
-  if (p.chatOpen) chips.push(`<span class="chip open">chat open</span>`);
   const linked = new Set();
   p.agents.filter(a1 => a1.stalled).forEach(a1 => {                    // a stalled agent links to its frozen_agent item in the Health tab when there is one
     const full = `${a1.type} quiet ${Math.round(a1.quiet / 60)} min`, fa = (p.health || []).filter(x => x.kind === 'frozen_agent'), it = fa.find(x => x.agent && x.agent === (a1.id || a1.agent)) || fa.find(x => !x.agent && !linked.has(x.id)) || fa.find(x => !linked.has(x.id));
@@ -590,7 +577,7 @@ const hFixable = i => ['fix', 'auto'].includes(hMode(i));
 function hWaitActs(i, pm) {                                 // wait kinds: a link to the chat and, when the run is not guided, Back to guided (a terminal command the owner runs)
   const p = pm && pm[i.project]; if (!p || !H_WAIT.has(i.kind)) return '';
   const b = [];
-  if (H_CHAT.has(i.kind)) b.push(`<button class="btn" data-act="open" data-pdir="${esc(p.dir)}" data-project="${esc(i.project)}" title="${esc(t('health.openChatTip'))}">${esc(t('health.openChat'))}</button>`);
+  if (H_CHAT.has(i.kind)) b.push(`<button class="btn" data-act="open" data-pdir="${esc(p.dir)}" data-project="${esc(i.project)}" title="${esc(t(p.chatOpen ? 'health.showChatTip' : 'health.openChatTip'))}">${esc(t(p.chatOpen ? 'health.showChat' : 'health.openChat'))}</button>`);
   if (H_BACK.has(i.kind) && p.ap && p.ap !== 'guided') b.push(`<button class="btn" data-act="ap" data-to="guided" data-project="${esc(i.project)}" data-sure="${esc(t('health.backSure'))}" title="${esc(t('health.backTip'))}">${esc(t('health.back'))}</button>`);
   return b.length ? `<div class="hacts">${b.join('')}</div>` : '';
 }
@@ -839,7 +826,7 @@ function render(data, { nonce = '', csp = '' } = {}) {
   const firstWithIdeas = (data.projects.find(q => q.ideas && q.ideas.open.length) || data.projects.find(q => q.active) || data.projects[0] || {}).name || '';
   const allDay = data.projects.reduce((a, p) => a + p.tokens.claudeDay, 0);
   const waitN = nowModel(ps).w.length, wm = (pl.meters || []).find(m => m.id === 'week'), weekPct = wm && wm.pct != null ? wm.pct : null;
-  const pm = Object.fromEntries(data.projects.map(p => [p.name, { dir: p.dir, ap: p.playbook ? p.playbook.autopilot : '' }]));
+  const pm = Object.fromEntries(data.projects.map(p => [p.name, { dir: p.dir, ap: p.playbook ? p.playbook.autopilot : '', chatOpen: p.chatOpen === true }]));
   const hb = healthBadge(data.health), rn = attnReports(data), sr = redRequired(data);
   const TABS = [['projects', t('tabs.projects'), waitN, 'hamb', t('nowTabBadge', { n: waitN })], ['reports', t('tabs.reports'), rn, 'hamb', t('reports.badgeAria', { n: rn })], ['ideas', t('tabs.ideas'), openTotal, '', ''],
     ['health', t('tabs.health'), hb.n, hb.red ? 'hred' : 'hamb', t('health.badgeAria', { n: hb.n })], ['setup', t('tabs.setup'), sr, 'hred', (sr === 1 ? t('setup.badgeAria1') : t('setup.badgeAria', { n: sr }))]];
@@ -1040,7 +1027,7 @@ button.sw{box-sizing:border-box;width:34px;height:22px;border:4px solid transpar
 .cacts{display:flex;flex-direction:column;gap:5px;flex:none;width:64px}.cacts .btn{width:100%;padding:0 6px}
 .plan .mrow{color:var(--mutt)}.cnote{margin-top:3px;font-size:11px;color:var(--mutt);overflow-wrap:anywhere}
 .btns.pr.aa{grid-template-columns:minmax(0,1fr) auto 26px}.btn.aside{width:auto;padding:0 8px;white-space:nowrap}.mi.askmi{display:none}
-@media (max-width:299px){.btns.pr.aa{grid-template-columns:minmax(0,1fr) 26px}.btn.aside{display:none}.mi.askmi{display:flex}}
+@media (max-width:259px){.btns.pr.aa{grid-template-columns:minmax(0,1fr) 26px}.btn.aside{display:none}.mi.askmi{display:flex}}
 .askcard{cursor:default}.askcard:hover,.askcard:focus-within{border-color:var(--bd)}.askcard .sub{font-size:11.5px;color:var(--mutt);margin:2px 0 6px}.askl{margin-top:2px}.askl>span{font-size:11.5px;color:var(--mutt)}
 .arow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.arow .btn{width:auto;min-width:64px;padding:0 12px}.atoday{margin-top:6px}.alast{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}.alt{display:block;font-size:12px;margin-bottom:6px;overflow-wrap:anywhere}.alast .frow{display:flex}.alast .frow .btn{width:auto;padding:0 10px}
 .aempty{margin-top:8px}
@@ -1077,7 +1064,7 @@ body.vscode-high-contrast .rrow,body.vscode-high-contrast .chk,body.vscode-high-
 .runl{font-size:11.5px;color:var(--mutt);margin-top:2px}
 .brow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;margin-top:8px;align-items:center}
 .brow .btn{height:28px;padding:0 8px;font-size:12.5px;width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center;justify-content:center}
-.sheet .chex summary{min-height:24px}.brow .mwrap{grid-column:3}@media (max-width:299px){.brow .btn.aside{display:none}}.brow .btn.more{width:28px;min-width:28px;padding:0}.brow .btn.aside{width:100%}
+.sheet .chex summary{min-height:24px}.brow .mwrap{grid-column:3}@media (max-width:259px){.brow .btn.aside{display:none}}.brow .btn.more{width:28px;min-width:28px;padding:0}.brow .btn.aside{width:100%}
 .btn.stopq{background:transparent;color:var(--fg)}.btn.stopc{background:var(--danger-soft);border-color:var(--dangert);color:var(--dangert);font-weight:700}.btn.stopc:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 24%,var(--card));border-color:var(--dangert)}
 .btn.danger{color:#fff}
 .sheet{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--bd);background:color-mix(in srgb,var(--fg) 4%,var(--card))}
@@ -1428,9 +1415,6 @@ document.addEventListener('click', e => {
   const pk = e.target.closest('[data-pick]'); if (pk) { if (!pk.disabled) openPick(pk); return; }
   const cl = e.target.closest('.hwhy.clamp'); if (cl) { cl.classList.toggle('open'); return; }
   const ho = e.target.closest('[data-hopen]'); if (ho) { e.stopPropagation(); closeMenu(false); S.tab = 'health'; S.focusItem = ho.dataset.hopen; vscode.setState(S); show(); const row = document.querySelector('[data-item="' + CSS.escape(ho.dataset.hopen) + '"]'); if (sc) sc.scrollTop = row ? Math.max(0, row.offsetTop - 8) : 0; return; }
-  const lv = e.target.closest('[data-level]'); if (lv) {                       // gate-level pill: first click asks "Sure? Switch to …" in place, the second sends; the card does not open the chat
-    if (armedBtn !== lv) { disarm(); armHealth(lv); return; }
-    disarm(true); vscode.postMessage({ type: 'editing', on: false }); vscode.postMessage({ type: 'level', project: lv.dataset.level, to: lv.dataset.to }); return; }
   const mt = e.target.closest('[aria-haspopup="menu"]'); if (mt) { e.stopPropagation(); if (!mt.disabled) openMenuFor(mt); return; }
   const mf = e.target.closest('[data-menufor]'); if (mf) { e.stopPropagation(); const mb = mf.closest('.card') && mf.closest('.card').querySelector('.btn.more'); if (mb) openMenuFor(mb); return; }
   const nm = e.target.closest('[data-nmore]'); if (nm) { e.stopPropagation(); const box = nm.closest('.nsec'), on = nm.getAttribute('aria-expanded') !== 'true'; box.querySelectorAll('.xtra').forEach(r => { r.hidden = !on; }); nm.setAttribute('aria-expanded', on ? 'true' : 'false'); nm.textContent = on ? nm.dataset.less : nm.dataset.more; return; }

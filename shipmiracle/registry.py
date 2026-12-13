@@ -481,7 +481,7 @@ def seed_plan(seed: dict, reg=None, dev=None) -> List[dict]:
                 _seed_value(k, v)
     reg = load() if reg is None else reg
     out = []
-    for p in projects.list_projects(dev):
+    for p in projects.list_projects(dev, include_engine=True):
         if p.name not in seed:
             continue
         ent = reg["projects"].get(p.id)
@@ -498,7 +498,7 @@ def apply_seed(seed: dict, dev=None) -> List[str]:
     seeded field that still holds its default (SEED_FIELDS); a field the owner changed is never overwritten. Unknown fields and names not
     found are ignored. Returns the ids changed. Idempotent."""
     seed_plan(seed, _empty(), dev)                       # validates the seed (UsageError) before the lock is taken
-    plist = {p.id: p for p in projects.list_projects(dev)}
+    plist = {p.id: p for p in projects.list_projects(dev, include_engine=True)}
 
     def fn(cur):
         plan = seed_plan(seed, cur, dev)
@@ -513,7 +513,7 @@ def apply_seed(seed: dict, dev=None) -> List[str]:
 
 def propose(project_list=None, dev=None) -> dict:
     """{"v":1,"projects":{id: entry}} for the given projects (default: all). Reads git; writes nothing."""
-    plist = projects.list_projects(dev) if project_list is None else list(project_list)
+    plist = projects.list_projects(dev, include_engine=True) if project_list is None else list(project_list)
     return {"v": 1, "projects": {p.id: _entry_for(p) for p in plist}}
 
 

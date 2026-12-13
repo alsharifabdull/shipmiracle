@@ -39,7 +39,7 @@ TESTING = os.environ.get("SHIPMIRACLE_TEST") == "1"
 
 def real_workspaces():
     """Every workspace checkout whose config the tests must not touch: this one, the main checkout when run from a git worktree
-    (via git's common dir), and ~/Developer/AI-Workspace when it exists."""
+    (via git's common dir), and every other Shipmiracle checkout in ~/Developer (a folder with bin/shipm and bin/test-all)."""
     out = []
     try:
         r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=WSDIR, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
@@ -50,9 +50,14 @@ def real_workspaces():
                 out.append(os.path.dirname(c))
     except (OSError, subprocess.SubprocessError):
         pass
-    home_ws = os.path.join(HOME, "Developer", "AI-Workspace")
-    if os.path.isdir(home_ws):
-        out.append(os.path.realpath(home_ws))
+    dev = os.path.join(HOME, "Developer")
+    try:       # any other Shipmiracle checkout in the projects folder (a folder that holds bin/shipm and bin/test-all)
+        for n in sorted(os.listdir(dev)):
+            d = os.path.join(dev, n)
+            if os.path.isfile(os.path.join(d, "bin", "shipm")) and os.path.isfile(os.path.join(d, "bin", "test-all")):
+                out.append(os.path.realpath(d))
+    except OSError:
+        pass
     try:       # the configured engine checkout (engine.dir), when the config names one
         e = subprocess.run([os.path.join(WSDIR, "bin", "shipm"), "config", "get", "engine.dir"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
         ed = e.stdout.decode().strip()
@@ -533,11 +538,19 @@ def _main():
                 state["bad"] -= 1
             else:
                 print("%s: failed again on retry (%d passed, %d failed, exit %s)" % (name, p2, f2, code2), flush=True)
+                for l in fail_excerpt(lines2):
+                    print("    %s" % l, flush=True)
+                inf["lines"] = lines2        # the summary below shows the FAIL lines of the latest run
         state["failed"] = [(n, t) for n, t in state["failed"] if n not in {x[0] for x in state["flaky"]}]
     for name, tail in sorted(state["failed"]):
         print("\n--- %s: last 5 lines ---" % name)
         for l in tail:
             print(l)
+        fx = fail_excerpt(state["info"].get(name, {}).get("lines", []))
+        if fx:
+            print("--- %s: FAIL lines (max %d, each cut to %d chars) ---" % (name, FAIL_LINES_MAX, FAIL_LINE_CUT))
+            for l in fx:
+                print(l)
     if guard_hit is None:
         changed = guard_diff(base, fingerprint(), state["warn"])
         if changed:
@@ -564,6 +577,20 @@ def _main():
     if state["signal"]:
         return 128 + state["signal"]
     return 1 if tf else 0
+
+
+FAIL_LINES_MAX = 10          # per suite in the end summary and the retry section
+FAIL_LINE_CUT = 400
+
+
+def fail_excerpt(lines):
+    """The suite's FAIL lines (lines starting with FAIL), at most FAIL_LINES_MAX, each cut to FAIL_LINE_CUT characters, plus a note when more were dropped. A CI log has only
+    this output to diagnose a failure from, and the last 5 lines of a suite are usually its PASS lines and the count, not the failing assertion."""
+    fl = [l for l in lines if l.startswith("FAIL")]
+    out = [l[:FAIL_LINE_CUT] for l in fl[:FAIL_LINES_MAX]]
+    if len(fl) > FAIL_LINES_MAX:
+        out.append("... and %d more FAIL line(s)" % (len(fl) - FAIL_LINES_MAX))
+    return out
 
 
 _BASE = None

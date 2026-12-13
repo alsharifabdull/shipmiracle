@@ -30,7 +30,7 @@ NUL_WINDOW = 8192
 # Brand pictures and the README pictures are the only binary files that may ship: PNG / ICO under brand/ (CHECKLIST L2), PNG and GIF in docs/images/, and only when the whole file is plain picture data:
 # a PNG may hold only IHDR, PLTE, tRNS, IDAT and IEND chunks (CRC valid, IHDR first, IEND last, NOTHING after it), so no text/EXIF chunk or appended bytes can carry a
 # value past the scan; an ICO must have its directory and every image inside the file, each image a strict PNG or a BMP whose size matches its header, and no trailing bytes.
-BINARY_OK = re.compile(r"^(?:brand/(?:[^/]+/)?[^/]+\.(?:png|ico)|docs/images/[A-Za-z0-9_-]+\.(?:png|gif)|website/assets/[^/]+\.(?:png|ico))\Z")   # \Z, not $ ($ also matches before a trailing newline in the name); + the README pictures (docs/images/<A-Za-z0-9_->.png, DECISIONS 2026-10-31): same strict PNG rule, plain names only; + the animated README header (docs/images/*.gif, DECISIONS 2026-11-01): the strict GIF rule gif_clean; + the website pictures (website/assets/*.png|ico, DECISIONS 2026-10-31): same strict PNG / ICO rule
+BINARY_OK = re.compile(r"^(?:brand/(?:[^/]+/)?[^/]+\.(?:png|ico)|docs/images/[A-Za-z0-9_-]+\.(?:png|gif)|website/assets/[^/]+\.(?:png|ico)|website/favicon\.ico)\Z")   # \Z, not $ ($ also matches before a trailing newline in the name); + the README pictures (docs/images/<A-Za-z0-9_->.png, DECISIONS 2026-10-31): same strict PNG rule, plain names only; + the animated README header (docs/images/*.gif, DECISIONS 2026-11-01): the strict GIF rule gif_clean; + the website pictures (website/assets/*.png|ico, DECISIONS 2026-10-31): same strict PNG / ICO rule
 # The website fonts (website/assets/fonts/*.woff2, DECISIONS 2026-10-31 and 2026-11-01) are the only font files that may ship, under their own strict rule. STRUCTURE (woff2_clean): the 48-byte header
 # is complete, the file starts with the WOFF2 magic, the header length field (bytes 8..12, big-endian) equals the real file length, the reserved field is 0, and metaOffset, metaLength, metaOrigLength,
 # privOffset and privLength are all 0 (no metadata block and no private block, the two places a header-correct file could carry free text), and the file is at most 200 KB. The length check catches
@@ -41,7 +41,7 @@ WOFF2_OK = re.compile(r"^website/assets/fonts/[^/]+\.woff2\Z")
 WOFF2_MAX = 200 * 1024
 # website/ (the folder ships into a PUBLIC repo): exactly these names may exist; everything else (dotfiles, *.map, *.sh, *.dat, unknown names, other folders) is a 'website_unknown' finding.
 # This mirrors the website/ patterns of release/allowlist.txt (defence in depth for the exported tree, whose allowlist is not consulted by release-check). Case-sensitive on purpose: F.WOFF2 is unknown.
-WEBSITE_OK = re.compile(r"^website/(?:[A-Za-z0-9_-]+\.(?:html|css|js)|robots\.txt|CNAME|README\.md|assets/[A-Za-z0-9_-]+\.(?:svg|png|ico)|assets/fonts/[A-Za-z0-9_-]+\.woff2|assets/fonts/OFL-geist\.txt)\Z")
+WEBSITE_OK = re.compile(r"^website/(?:[A-Za-z0-9_-]+\.(?:html|css|js)|robots\.txt|sitemap\.xml|favicon\.ico|CNAME|README\.md|assets/[A-Za-z0-9_-]+\.(?:svg|png|ico)|assets/fonts/[A-Za-z0-9_-]+\.woff2|assets/fonts/OFL-geist\.txt)\Z")
 # an SVG under website/ is a picture, not a program: no script element, no javascript: URL, no on...= event attribute, no foreignObject
 SVG_ACTIVE = re.compile(r"<\s*script|javascript\s*:|\bon[a-z]+\s*=|<\s*foreignObject", re.I)
 

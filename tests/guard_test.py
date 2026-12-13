@@ -370,6 +370,23 @@ for dt, up in ((300, False), (330, False), (360, True)): G.net_watch(base + dt, 
 check("outage: a second outage adds a second line (gap 60)", len([l for l in ev_lines() if "net_outage" in l]) == 2 and ev_lines()[-1].endswith("gap_s=60"), str(ev_lines()))
 G.net_watch(base + 400, None); G.net_watch(base + 430, None)
 check("outage: no probe (None) changes nothing", len([l for l in ev_lines() if "net_outage" in l]) == 2)
+# the probe is OFF by default (public build: no network call of its own): with the switch off the guard never starts curl
+_curl_marker = tmp / "curl-was-run"; _real_sh = g.sh
+g.sh = lambda cmd, timeout=8: (_curl_marker.write_text("1") if "curl" in " ".join(cmd) else None, "<HTML><BODY>Success</BODY></HTML>")[1]
+try:
+    g._NET["t"] = 0; _off = [g.net_probe(5000.0 + 40 * i) for i in range(4)]
+finally:
+    g.sh = _real_sh
+check("probe switch off (default guard.network_probe): net_probe returns None every time and curl is never started", _off == [None] * 4 and not _curl_marker.exists() and g.shipmiracle_config.get("guard.network_probe") is False, str((_off, _curl_marker.exists())))
+_real_get = g.shipmiracle_config.get
+g.shipmiracle_config.get = lambda k, *a: (_ for _ in ()).throw(RuntimeError("broken config")) if k == "guard.network_probe" else _real_get(k, *a)
+try:
+    g.sh = lambda cmd, timeout=8: (_curl_marker.write_text("1"), "Success")[1]; g._NET["t"] = 0; _brk = g.net_probe(9000.0)
+finally:
+    g.sh = _real_sh; g.shipmiracle_config.get = _real_get
+check("probe switch: a config that cannot be read counts as off (fail closed, no curl)", _brk is None and not _curl_marker.exists(), str(_brk))
+g.shipmiracle_config.set("guard.network_probe", "true")
+check("probe switch can be turned on with shipm config set guard.network_probe true", g.shipmiracle_config.get("guard.network_probe") is True)
 # the probe: Apple's captive page, every 30 s at most, reads no network name; the log never has a network name
 _probes = []; _real_sh = g.sh; g.sh = lambda cmd, timeout=8: (_probes.append(cmd), "<HTML><BODY>Success</BODY></HTML>")[1]
 try:
