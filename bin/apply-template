@@ -30,6 +30,9 @@ put() { # src dst — copy if different, backing up the old one
   mkdir -p "$(dirname "$2")"; cp "$1" "$2"; changed=1; echo "  updated $2"
 }
 T="$WS/templates/base"
+# guards-off marker (the owner switched the blocking guards off on purpose, 18 Dec 2026): this script must not bring them back, so it leaves the project's
+# hook registration (settings.json hooks key) and core.hooksPath alone while the matching half is off; everything else is refreshed as before
+GOFF=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from shipmiracle import guardsoff; print(("c" if guardsoff.active("claude") else "") + ("g" if guardsoff.active("git") else ""))' "$WS" 2>/dev/null) || GOFF=""
 for f in "$T"/.claude/hooks/*.sh; do putr "$f" ".claude/hooks/$(basename "$f")"; done
 for f in "$T"/.claude/commands/*.md; do putr "$f" ".claude/commands/$(basename "$f")"; done
 rm -f .claude/hooks/test-on-stop.sh
@@ -77,16 +80,21 @@ mkdir -p docs/memory docs/plans
 [[ -f docs/memory/MEMORY.md ]] || put "$T/docs/memory/MEMORY.md" docs/memory/MEMORY.md
 [[ -f docs/plans/README.md ]] || put "$T/docs/plans/README.md" docs/plans/README.md
 if [[ ! -f docs/SKILLS.md ]]; then put "$T/docs/SKILLS.md" docs/SKILLS.md; sed "s/{{PROJECT_NAME}}/$(basename "$PWD")/" docs/SKILLS.md > docs/SKILLS.md.tmp && cat docs/SKILLS.md.tmp > docs/SKILLS.md; rm -f docs/SKILLS.md.tmp; fi   # portable: no sed -i (BSD needs '', GNU forbids it)
-[[ -d .git ]] && { git config core.hooksPath .githooks; }
+[[ -d .git ]] && { if [[ "$GOFF" == *g* ]]; then echo "  core.hooksPath left alone (the git guards are off on purpose: guards-off marker)"; else git config core.hooksPath .githooks; fi; }
 [[ -f .editorconfig ]] || put "$T/.editorconfig" .editorconfig
 out=$(python3 "$WS/bin/vscode-recs" "$PWD"); [[ -n "$out" ]] && { echo "$out"; changed=1; }
 
 # settings.json: merge template keys (model, autoMemoryDirectory, hooks) into the project's file, keep its other keys
-python3 - "$T/.claude/settings.json" .claude/settings.json "$bk" <<'PY'
+python3 - "$T/.claude/settings.json" .claude/settings.json "$bk" "$GOFF" <<'PY'
 import json, pathlib, sys, shutil
 tpl, dst, bk = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+keep_hooks = "c" in sys.argv[4]      # the claude guards are off on purpose (guards-off marker): the project's own hooks key is not rewritten
 t = json.load(open(tpl)); d = json.loads(dst.read_text()) if dst.exists() else {}
-new = dict(d); new["model"] = t["model"]; new["autoMemoryDirectory"] = d.get("autoMemoryDirectory") or t["autoMemoryDirectory"]; new["hooks"] = t["hooks"]
+new = dict(d); new["model"] = t["model"]; new["autoMemoryDirectory"] = d.get("autoMemoryDirectory") or t["autoMemoryDirectory"]
+if not keep_hooks:
+    new["hooks"] = t["hooks"]
+else:
+    print("  .claude/settings.json hooks left alone (the Claude guards are off on purpose: guards-off marker)")
 if new != d:
     if dst.exists():
         b = pathlib.Path(bk)/dst; b.parent.mkdir(parents=True, exist_ok=True); shutil.copy(dst, b)

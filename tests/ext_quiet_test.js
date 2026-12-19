@@ -19,7 +19,7 @@ const QUIET_MIN = 40;                                           // every progres
 // World: working chat, healthy (watcher says ok + working), every progress source 40 min old. o.* adds one change.
 async function world(o = {}) {
   fs.rmSync(STATE, { recursive: true, force: true }); fs.rmSync(DEV, { recursive: true, force: true });
-  fs.mkdirSync(path.join(WS, 'config'), { recursive: true }); fs.mkdirSync(path.join(DIR, '.git', 'logs'), { recursive: true }); fs.mkdirSync(path.join(DIR, 'docs'), { recursive: true }); fs.mkdirSync(STATE, { recursive: true });
+  fs.mkdirSync(path.join(WS, 'config'), { recursive: true }); fs.mkdirSync(path.join(DIR, '.git', 'logs'), { recursive: true }); fs.writeFileSync(path.join(DIR, '.git', 'HEAD'), 'ref: refs/heads/main\n'); fs.mkdirSync(path.join(DIR, 'docs'), { recursive: true }); fs.mkdirSync(STATE, { recursive: true });
   pid = crypto.createHash('sha256').update('shipmiracle-project:' + fs.realpathSync(DIR)).digest('hex').slice(0, 12);
   const t = now();
   put(path.join(STATE, NAME + '.json'), { state: o.state || 'working', ts: t, message: '' });

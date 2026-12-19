@@ -9,6 +9,7 @@ delete process.env.CLAUDECODE;
 Object.assign(process.env, { SHIPMIRACLE_TEST: '1', SHIPMIRACLE_EXT_STATE: STATE, SHIPMIRACLE_EXT_DEV: DEV, SHIPMIRACLE_EXT_WS: WS, SHIPMIRACLE_HOME: path.join(ROOT, 'home'), SHIPMIRACLE_STATE: STATE });
 const PD = path.join(DEV, 'app');
 for (const d of [path.join(WS, 'bin'), path.join(WS, 'config'), STATE, path.join(PD, '.git', 'refs', 'tags'), path.join(PD, '.git', 'logs'), path.join(PD, '.shipmiracle'), path.join(DEV, 'plain', '.git')]) fs.mkdirSync(d, { recursive: true });
+for (const g of [path.join(PD, '.git'), path.join(DEV, 'plain', '.git')]) fs.writeFileSync(path.join(g, 'HEAD'), 'ref: refs/heads/main\n');      // real repos for the listing rule
 fs.writeFileSync(path.join(PD, '.shipmiracle', 'playbook.json'), '{}\n'); fs.writeFileSync(path.join(PD, 'package.json'), '{"version":"1.0.0"}\n');
 fs.writeFileSync(path.join(WS, 'bin', 'shipm'), `#!/bin/bash\nif [ "$1 $2" = "report panel" ]; then echo x >> "${COUNT}"; cat "${REPLY}"; fi\n`, { mode: 0o755 });
 const reply = o => fs.writeFileSync(REPLY, JSON.stringify({ v: 1, playbook: { type: 'software', level: 'strict', autopilot: 'guided' }, cr: [], stageLabels: null, nextAction: null, lastVerdict: null, autopilot: null, ...o }));

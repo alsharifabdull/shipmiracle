@@ -33,7 +33,7 @@
 ## Why Shipmiracle
 
 - **One place for every project.** See what is running, what failed and what waits on you, across all your AI projects.
-- **Plans and approvals.** Plans wait for your OK. A public push or a deploy stops and asks. A build is not finished until a separate verifier has run the real tests.
+- **Plans and approvals.** Plans wait for your OK. While the hard stops are on, a public push or a deploy stops and asks. A build is not finished until a separate verifier has run the real tests.
 - **Memory per project.** A new chat picks up where you stopped. Handoff lives in plain files in your repo (`STATUS.md`, `DECISIONS.md` and `memory/`), with no hidden database.
 - **Agents with defined roles.** A planner, builders, a verifier and a reviewer, each on the model that fits the job: Opus plans and reviews, Sonnet builds and tests, Haiku writes short summaries.
 
@@ -80,7 +80,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 
 ## Features
 
-44 features in 7 groups. Open a group for the details.
+45 features in 7 groups. Open a group for the details.
 
 <details>
 <summary><b>Team</b> · 7 features</summary>
@@ -103,7 +103,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 | Feature | What it does |
 |---|---|
 | **Seven stages** | Brief to Done. |
-| **Your OK is yours** | Only your own words in the chat approve a plan. |
+| **Your OK is yours** | Only your own typed words in the chat approve a plan. Relayed, quoted or pasted text never counts. |
 | **Change requests** | Each change gets an id: `shipm cr open`, `shipm cr list`, `shipm cr show`, `shipm cr start`. |
 | **Retry, then ask** | Two failed tries, then it waits for you. |
 | **A flow gate** | Says what was skipped. |
@@ -120,7 +120,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 | **Reports tab** | PASS, FAIL, BLOCKED, failures first. |
 | **Ideas tab** | Every project's ideas in one list. |
 | **Health tab** | Frozen chats and stuck steps. |
-| **Setup tab** | The `shipm init --check` list with Fix, Skip, Re-check. |
+| **Setup tab** | The `shipm init --check` list: "Setup complete" with Check again, or "Setup · N to fix" with Fix and Skip. |
 | **Timeline and releases** | Last release, changes since, History. |
 | **Ask aside** | A side question without leaving your chat. |
 | **You stay in control** | Most buttons only type the command into a terminal for you to read and run. Setup's Fix, Skip and Quick setup run after your click. |
@@ -141,7 +141,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 </details>
 
 <details>
-<summary><b>Automation</b> · 7 features</summary>
+<summary><b>Automation</b> · 8 features</summary>
 
 | Feature | What it does |
 |---|---|
@@ -151,6 +151,7 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 | **Keep going** | Claude is sent back to finish. |
 | **A daily job** | Every day at 09:00. |
 | **A weekly tidy report** | Read-only disk use per project. |
+| **A weekly cleanup** | Off until you turn it on. Removes leftovers that rebuild themselves or that nothing uses (old build folders and caches, test simulators, unused Docker leftovers, merged git worktrees), across all your projects. Previews first; never touches unsaved or unpushed work. |
 | **Long jobs with a deadline** | `shipm bg 30 -- cmd` ends the job when time is up. |
 
 </details>
@@ -160,12 +161,12 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 
 | Feature | What it does |
 |---|---|
-| **A safety gate in hooks** | Each step is checked. Skips are said out loud. |
-| **Hard stops** | A public push or deploy waits for you. |
-| **A push check** | An offline pre-push guard applies your registry rules. |
-| **Owner commands stay out of chat** | Setup and uninstall refuse to run in a chat. |
+| **A safety gate in hooks** | Optional guard. Each step is checked and skips are said out loud. You can switch it off. |
+| **Hard stops** | Optional guard. A public push or deploy waits for you. You can switch it off. |
+| **A push check** | Optional guard. An offline pre-push check applies your registry rules. You can switch it off. |
+| **Owner commands ask for a terminal** | Setup and uninstall stop when they see a chat and tell you to run them yourself. A convenience, not a lock. |
 | **Local, and masked** | No network calls by default. Secrets are masked. |
-| **Hooks fail open** | A missing hook shows "gate OFF" instead of failing. |
+| **Hooks fail open** | If a hook script is missing, Claude Code shows "Shipmiracle gate OFF" and carries on without that check. Nothing is blocked, and nothing is checked until you repair it. |
 
 </details>
 
@@ -176,8 +177,8 @@ Ten roles, each on the right model. Judgement goes to Opus, volume to Sonnet, sh
 |---|---|
 | **Guided setup** | `shipm init` is safe to re-run and can be resumed. |
 | **Check only** | `shipm init --check` and `shipm doctor` change nothing. |
-| **Quick setup** | Five choices in one card. |
-| **macOS, Linux, WSL 2** | macOS first. Linux and WSL 2 are experimental. |
+| **Quick setup** | Six choices in one card, one of them "Helpers only": tracking and reminders, and nothing that blocks a step. |
+| **macOS, Linux, WSL 2** | macOS first. Linux: the tests run on GitHub's Ubuntu runners and in a container, not on a real Linux desktop. WSL 2: not tested. Both are experimental. |
 | **Reversible** | `shipm uninstall` shows a dry run, then reverses writes. |
 
 </details>
@@ -208,15 +209,17 @@ Real renders of the panel with sample projects (light and dark follow your GitHu
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
-        <img alt="The Setup tab: 15 of 21 ready, every required row ticked, with a Re-check all button." src="docs/images/setup-light.png" width="100%">
+        <img alt="The Setup tab when everything is in place: a green tick and &quot;Setup complete&quot;, the line &quot;Everything Shipmiracle needs is in place.&quot;, a Check again button and a closed Details list of the 22 checks. When a required step is missing the tab reads &quot;Setup · N to fix&quot; and shows only what needs you." src="docs/images/setup-light.png" width="100%">
       </picture>
     </td>
   </tr>
 </table>
 
+The Setup picture shows the calm view: "Setup complete", with the 22 checks behind Details. With something missing, the tab shows "Setup · N to fix" and the rows that need you.
+
 ## Install
 
-Run these in a normal terminal, not inside a Claude chat (setup is an owner command and refuses to run in a chat).
+Run these in a normal terminal, not inside a Claude chat (setup is meant for you to run, and it stops when it sees a chat).
 
 ```
 git clone https://github.com/alsharifabdull/shipmiracle ~/Developer/shipmiracle
@@ -285,6 +288,7 @@ The awake guard (battery, lid, thermal) is macOS only. It is not available on Li
 | `shipm team show` | Shows the project's team table |
 | `shipm idea add "text"` | Adds a feature idea to the project's list |
 | `shipm tidy --all` | Read-only summary of disk use per project |
+| `shipm cleanup` | Previews the weekly cleanup of leftovers; deletes nothing. `--run` deletes (only when switched on), `--last` shows the last report, `schedule on` or `schedule off` sets the weekly run |
 | `shipm release status` | Last release and changes since (read only) |
 | `shipm bg 30 -- <command>` | Runs a long job and ends it after 30 minutes |
 | `shipm uninstall` | Dry run of what an uninstall would reverse |
@@ -336,12 +340,14 @@ clone (it prints the `rm -rf` line for you to run yourself). Details: [docs/UNIN
 ## Safety model
 
 - **Everything is local.** No secrets or API keys are stored; setup never asks for one. Out of the box Shipmiracle makes no network calls of its own. The few optional features that can reach a server are named in [docs/PRIVACY.md](docs/PRIVACY.md#what-leaves-your-machine) (the awake guard's internet check is off until you turn it on).
-- **Your OK is yours.** An approval counts only when you write it yourself. Owner commands (setup, uninstall, anything that changes configuration) refuse to run inside a Claude chat.
-- **Hard stops.** Autopilot runs in bounded runs; at a hard stop (a public push, a deploy) it pauses and waits for you.
+- **Your OK is yours.** An approval counts only when you type it yourself. Text that was relayed, quoted or pasted into the chat never counts.
+- **Owner commands ask for a terminal.** Setup, uninstall and anything that changes configuration stop when they see a Claude chat and tell you to run them yourself. That is a convenience, not a lock: a program running as you can still run them.
+- **The guards are optional.** The safety gate, the hard stops and the pre-push check are guards you can switch off. They are on unless you turn them off.
+- **Hard stops.** With the guard on, autopilot runs in bounded runs; at a hard stop (a public push, a deploy) it pauses and waits for you.
 - **A flow gate** in the hooks says what was skipped. The level starts at `warn` (it says what was skipped; it does not refuse). Raise it to enforce.
   Safe mode "Off" is set by hand in `config/flow.json`; the panel offers On and Warnings only.
 - **Off by default:** automatic git push, the guard daemon, notifications and Remote Control.
-- **Hooks fail open.** If a hook script goes missing, Claude Code shows "Shipmiracle gate OFF" instead of failing every event.
+- **Hooks fail open.** If a hook script goes missing, Claude Code shows "Shipmiracle gate OFF" and carries on. Nothing is blocked, but that check does not run until you repair the hook (`shipm doctor` shows the row).
 - **Tests do not touch your real settings.** Every suite gets a fresh temporary home, and `bin/test-all` fingerprints your real `~/.claude/settings.json` and
   `~/.config/shipmiracle` before and after and fails loudly if either changed. `shipm` itself refuses (under `SHIPMIRACLE_TEST=1`) to write into the real
   `~/.claude`.
@@ -350,7 +356,7 @@ clone (it prints the `rm -rf` line for you to run yourself). Details: [docs/UNIN
 
 ## Limitations
 
-- Linux and WSL 2 are experimental. Native Windows is not supported: `shipm` stops with "use WSL 2". The awake guard is macOS only.
+- Linux and WSL 2 are experimental. Linux is exercised by the test suites on GitHub's Ubuntu runners and in a container, not on a real Linux desktop; WSL 2 has not been tested. Native Windows is not supported: `shipm` stops with "use WSL 2". The awake guard is macOS only.
 - Built for one owner on one machine; not a team tool yet.
 - The panel is for VS Code. There is no Cursor or JetBrains panel, no hosted dashboard and no phone push.
 - It needs Claude Code with your own Pro or Max login. Shipmiracle does not store your login and does not call any model itself.

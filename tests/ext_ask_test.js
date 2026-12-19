@@ -181,7 +181,7 @@ const noShipmiracleAsk = () => !execs.some(e => e[1] && (e[1][0] === 'ask' || e[
   // ---------- 6. data.js: `shipm report panel` remote + ask fields (fake Shipmiracle in a temp engine folder; nothing real runs) ----------
   {
     const ws2 = path.join(tmp, 'ws2'), dev2 = path.join(tmp, 'dev2'), st2 = path.join(tmp, 'st2'); for (const d of [path.join(ws2, 'bin'), path.join(ws2, 'config'), st2, path.join(dev2, 'ask', '.shipmiracle'), path.join(dev2, 'plain', '.shipmiracle'), path.join(dev2, 'bogus', '.shipmiracle')]) fs.mkdirSync(d, { recursive: true });
-    for (const nm of ['ask', 'plain', 'bogus']) { fs.mkdirSync(path.join(dev2, nm, '.git'), { recursive: true }); }
+    for (const nm of ['ask', 'plain', 'bogus']) { fs.mkdirSync(path.join(dev2, nm, '.git'), { recursive: true }); fs.writeFileSync(path.join(dev2, nm, '.git', 'HEAD'), 'ref: refs/heads/main\n'); }
     const answers = { ask: { v: 1, playbook: null, cr: [], remote: { state: 'on' }, ask: { inbox: true, questions_today: 4, notes: 2, last: { title: 'T\u0007itle', path: 'docs/notes/' + NOTE, ts: 5 } } }, plain: { v: 1, playbook: null, cr: [], remote: { state: 'on' } }, bogus: { v: 1, playbook: null, cr: [], remote: { state: 'maybe' }, ask: { inbox: 'yes', questions_today: 'x' } } };
     fs.writeFileSync(path.join(ws2, 'answers.json'), JSON.stringify(answers));
     fs.writeFileSync(path.join(ws2, 'bin', 'shipm'), '#!/usr/bin/env node\nconst a = require(__dirname + "/../answers.json"); const i = process.argv.indexOf("--project"); const n = require("path").basename(process.argv[i + 1]); console.log(JSON.stringify(a[n] || {}));\n', { mode: 0o755 });

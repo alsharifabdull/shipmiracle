@@ -37,4 +37,19 @@ noenv = {k: v for k, v in env.items() if k != "SHIPMIRACLE_TEST"}; noenv["HOME"]
 check("SHIPMIRACLE_STATE is ignored without SHIPMIRACLE_TEST=1 (falls back to the old reports/ log)", newest(noenv) == str(old), newest(noenv))
 new.unlink(); old.unlink()
 check("no log anywhere -> empty (doctor says it has not run yet)", newest() == "")
+# 19 Dec 2026: `shipm doctor --rows` shows the guards-off marker as one info row (never FAIL/warn), and ignores a broken marker
+(T / "cfg/config.json").write_text("{}")
+(T / "state/v1").mkdir(parents=True, exist_ok=True)
+mk = T / "state/v1/guards-off.json"
+def rows():
+    r = subprocess.run([sys.executable, str(WS / "bin/shipm"), "doctor", "--rows"], env=dict(env, CLAUDECODE=""), capture_output=True, text=True, timeout=60); return r.stdout
+mk.write_text('{"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["claude", "git"]}')
+o = rows()
+gl = [l for l in o.splitlines() if "guards off" in l]
+check("doctor --rows: the marker is ONE info row naming the date and halves", len(gl) == 1 and gl[0].startswith("  info guards off on purpose") and "2026-12-19" in gl[0] and "claude, git" in gl[0], o)
+check("doctor --rows: the marker adds no FAIL and no warn row", not any("guards off" in l and l.startswith(("  FAIL", "  warn")) for l in o.splitlines()))
+mk.write_text("{broken")
+check("doctor --rows: a broken marker is ignored (no guards-off row)", "guards off" not in rows())
+mk.unlink()
+check("doctor --rows: no marker, no guards-off row", "guards off" not in rows())
 print("\nFAILED:" if fails else "\nALL PASS", fails); sys.exit(1 if fails else 0)

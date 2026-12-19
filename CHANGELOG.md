@@ -3,6 +3,26 @@
 All notable changes are listed here. The format follows Keep a Changelog; versions follow Semantic Versioning
 (0.x until a stranger has installed and removed it on a clean macOS account).
 
+## 0.1.4
+
+- Only your own typed words approve a plan. Text that was relayed, quoted or pasted into the chat never counts as approval, and the standard text every project gets now says so.
+- If a chat was started through the SDK (`CLAUDE_CODE_ENTRYPOINT=sdk-*`), your approval words are not taken, and the reply now names that reason instead of staying silent.
+- New "helpers" hooks mode: it tracks the change in progress, shows reminders and keeps the Mac awake during long jobs, and nothing in it ever blocks a step. It is the sixth choice in Quick setup; the choice is only saved. To turn it on run `shipm switch hooks.dispatcher helpers`, `shipm switch gate.engine shadow` and `shipm sync --hooks helpers`; undo with `shipm sync --hooks off`. Its hook command carries `--helpers`, so a broken setting or install can never switch the old blocking scripts back on.
+- The projects list now shows only registered projects. A project can have the role "helper"; a line such as "2 folders not added" tells you about folders it found but did not register.
+  Worktrees are never projects, and `new-project` registers only the folder it just created.
+- Setup says "off on purpose" for a guard you switched off yourself, instead of reporting it as a problem.
+- The standard text no longer mentions a vault or a code you must type. It says: keep secrets in `.env` or the keychain, never print or commit one, and publishing, pushing to a public repo and deploying are your call.
+- `shipm idea` writes are locked and atomic: several writers at once lose no idea; an unwritable lock folder gives a clear error.
+- The awake guard's battery checkpoint stages tracked changes only and scans whole files for secrets (more token shapes, private-key blocks); a `pmset` call that hangs times out after 15 seconds.
+- New `shipm cleanup`: a weekly cleanup of leftovers across all your registered projects. It is off until you turn it on with `shipm config set cleanup.enabled true`, and it only removes things that rebuild themselves or that nothing uses: build folders and caches (`build`, `dist`, DerivedData, caches) older than 7 days, Xcode test simulators left by finished runs, Docker leftovers nothing uses (dangling images and build cache; unused volumes are only listed for you to decide, and named volumes, running and stopped containers are never touched), and old git worktrees whose work is merged to main and pushed and which have no unsaved changes. It never touches uncommitted or unpushed work, anything in use, live databases, apps, documents, Photos, iCloud, OneDrive or `~/.claude`.
+  `shipm cleanup` shows a preview and deletes nothing; `shipm cleanup --run` deletes (and refuses while cleanup is off); `shipm cleanup --last` shows the last report. On a Mac, `shipm cleanup schedule on` adds its own weekly LaunchAgent (Thursday 03:00 local time), and the daily job catches up if a week was missed; `shipm cleanup schedule off` removes it. Scheduled runs only preview until you also run `shipm config set cleanup.delete true`.
+  Each run writes a report (`last.md` in the state folder) listing what was freed item by item and what was skipped and why. Deletions go to an audit log. To stop a run, create the file `cleanup.stop` in the config folder, or run `shipm cleanup schedule off`.
+- Status panel: the step words shrink with the column so the widest label fits a narrow rail. From 0.5.6 the seven-dot timeline is always shown; with no change in progress it says "No change in progress".
+  Also extension timer, rename and atomic-write fixes; performance budgets scale on slower CI runners.
+- README and website: the safety gate, hard stops and the pre-push check are described as optional guards you can switch off; what is proven on Linux and WSL 2 is stated plainly; the Setup pictures show the current view.
+- Release scan and tests: test runs no longer inherit the chat they run in (`CLAUDE_CODE_ENTRYPOINT`, `CLAUDECODE`); a closing "FAIL (N failed)" line is not counted as another failure;
+  two fake passwords in a test are split so the scan finds no secret shape; a test that exercises private code no longer ships; the export refuses when its list files are missing instead of using built-in lists.
+
 ## 0.1.3
 
 - The release scan now reads a clean copy of the checkout, so the tool's own bytecode can no longer be mistaken for a finding.

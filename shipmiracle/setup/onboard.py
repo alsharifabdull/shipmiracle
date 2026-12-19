@@ -1,6 +1,6 @@
 """The standard onboarding (plan docs/plans/2026-10-21-cross-platform-onboarding.md, section 4): `shipm init` in three stages.
   1. Check    read-only, one screen: the OS line and the rows that matter (required, recommended) with a symbol each.
-  2. Quick setup  at most five choices, Enter keeps the recommended answer; stored user-level in the config (never in a project) as ONE recorded manifest step.
+  2. Quick setup  at most six choices, Enter keeps the recommended answer; stored user-level in the config (never in a project) as ONE recorded manifest step.
   3. Connect  only the missing required items, in dependency order, each verified by its probe, resumable (init.json `connect_next`), undoable per item.
 Nothing here asks for or stores a credential: sign-ins happen in the tool's own login (claude, gh auth login --web). `--yes` never prompts, never
 opens a browser and never uses sudo. The text of every screen is built here; the rows themselves (probe, apply, per-OS text) live in rows.py."""
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 
-from .. import ShipmiracleError, UsageError, config, folder_check, paths, platform as aplat
+from .. import ShipmiracleError, UsageError, config, folder_check, guardsoff, paths, platform as aplat
 from . import guard_home, manifest, rows, run
 
 UTF = {"ok": "✓", "need": "!", "opt": "–", "no": "✕"}
@@ -94,8 +94,20 @@ def _stored(key):
         return None
 
 
+HELPERS_LABEL = "Helpers only (tracking and reminders, nothing that blocks)"
+
+
+def guards_off() -> bool:
+    """True on a machine whose claude guards the owner switched off (the guards-off marker lists the claude half; shipmiracle.guardsoff reads it): there
+    the recommended hooks choice is Helpers only. Read-only; any error: False (the recommendation is then Everything, as on a fresh install)."""
+    try:
+        return guardsoff.active("claude")
+    except Exception:
+        return False
+
+
 def questions():
-    """The up to five choices for this OS. Each: key, text, opts [(value, label)] or free=True, default value. Defaults are the current stored value, else the recommended one."""
+    """The up to six choices for this OS. Each: key, text, opts [(value, label)] or free=True, default value. Defaults are the current stored value, else the recommended one."""
     k = aplat.kind()
     dev = paths.dev_dir()
     qs = [
@@ -107,6 +119,7 @@ def questions():
         qs.append(dict(key="prefs.keep_awake", text="Keep the computer awake while Claude works?", opts=[(True, "Yes"), (False, "No")], default=True))
     notify = [("vscode", "In VS Code only")] + ([("system", "Also system pop-ups")] if k in ("macos", "linux") else []) + [("none", "None")]
     qs.append(dict(key="prefs.notify", text="Notifications?", opts=notify, default="vscode"))
+    qs.append(dict(key="prefs.hooks", text="Which hooks should run?", opts=[("full", "Everything (guards that can refuse)"), ("helpers", HELPERS_LABEL)], default="helpers" if guards_off() else "full"))
     for q in qs:
         cur = _stored(q["key"])
         if cur is not None and not q.get("free"):
@@ -209,6 +222,8 @@ def run_prefs(ctx, interactive=None, given=None) -> str:
                 config.set(k, changed[k])
     ctx.init_state["prefs_done"] = True
     ctx.save_init()
+    if answers.get("prefs.hooks") == "helpers" and (_stored("hooks.dispatcher") or "legacy") != "helpers":
+        ctx.say("  \"Helpers only\" is saved as your choice; nothing was switched. To turn it on you run, in a terminal: shipm switch hooks.dispatcher helpers, then shipm switch gate.engine shadow, then shipm sync --hooks helpers. Undo: shipm sync --hooks off.")
     if answers.get("prefs.autonomy") == "own":
         ctx.say("  \"On its own\" never switches full autopilot on here. If you want it, you do that step yourself in a terminal: shipm switch autopilot.full.enabled on")
     where = _tilde(config.path())

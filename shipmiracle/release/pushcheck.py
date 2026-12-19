@@ -165,7 +165,7 @@ def check(remote_name, url, refs_text, cwd=None, now=None) -> Result:
     if dest is not None and dest in pub_remotes:
         return res.refuse("R2", "%s is the public-engine remote; only `shipm release export --push` may push there" % dest)
     entry = reg["projects"].get(projects.project_id(top))
-    if entry is not None and registry.role_of(entry) in ("project", "workspace"):
+    if entry is not None and registry.role_of(entry) in ("project", "workspace", "helper"):
         exp = registry.expected_remote_of(entry)
         extras = set(registry.normalise_remote(x.get("remote")) or x.get("remote") for x in (entry.get("extra_remotes") or []) if isinstance(x, dict))
         if exp is not None and dest != exp and dest not in extras:

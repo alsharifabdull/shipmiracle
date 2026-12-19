@@ -51,13 +51,14 @@ next `shipm init` resumes.
 **Stage 1, Check (read only).** One screen: your system, and each item with a mark (ready, needs you, optional).
 You can see it at any time without changing anything: `shipm init --check` (add `--json` for data; `shipm init --more` on its own lists every row; the two cannot be combined).
 
-**Stage 2, Quick setup.** At most five choices; pressing Enter keeps the recommended answer:
+**Stage 2, Quick setup.** At most six choices; pressing Enter keeps the recommended answer:
 
 1. Language for reports (English or Arabic).
 2. Projects folder (default `~/Developer`).
 3. How much the team does by itself (normal, step by step, or on its own; "on its own" never turns full autopilot on).
 4. Keep the computer awake while Claude works (asked on macOS, and on Linux only where a keep-awake tool exists).
 5. Where notifications show (VS Code, system, or none).
+6. Which hooks should run: everything, or "Helpers only" (tracking and reminders, nothing that blocks a step). The choice is saved; to turn it on run `shipm switch hooks.dispatcher helpers`, `shipm switch gate.engine shadow` and `shipm sync --hooks helpers` (undo: `shipm sync --hooks off`).
 
 The answers are saved in `~/.config/shipmiracle/config.json`, user-level only, never inside a project. Ask again later with
 `shipm init --prefs`; undo with `shipm init --undo prefs`.

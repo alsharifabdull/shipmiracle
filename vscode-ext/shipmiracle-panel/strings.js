@@ -289,6 +289,12 @@ module.exports = {
     switchOff: 'The on-its-own switch is off. In a terminal: shipm switch autopilot.full.enabled on',
     typedLevel: 'Typed the command in a terminal for {project}. Press Enter in the terminal to run it, then type {to} to confirm. Nothing changes until you do.'
   },
+  listing: {
+    one: '1 folder not added', many: '{n} folders not added', add: 'Add', addAria: 'Add {name} as a project: types the command in a terminal',
+    addTip: 'Types `shipm registry set {name} role project` in a terminal. You press Enter there; write helper instead of project if it is only a helper folder.',
+    corrupt: 'The project registry cannot be read, so every git folder is shown until it is fixed (shipm doctor).',
+    typed: 'Typed `{cmd}` in a terminal. Press Enter in the terminal to run it.', stale: 'Not typed: that folder is not in the list any more.'
+  },
   safe: {
     on: 'Safe mode ✓', warn: 'Safe mode: warnings only', off: 'Safe mode off', tip: 'Change Safe mode', aria: 'Safe mode for {project}: {state}. Press to change it.',
     sheetTitle: 'Safe mode', opts: { strict: 'On', warn: 'Warnings only', off: 'Off' },
@@ -450,7 +456,8 @@ module.exports = {
     ready: 'v{v} ready', readyOne: '{n} change done since v{v}', readyN: '{n} changes done since v{v}',
     mark: 'Mark v{v} released', markTip: 'Types the command in a terminal. You press Enter there to record v{v} as released.', markAria: 'Mark v{v} released for {project}',
     noRelease: 'No release yet', building: 'building v{v} ({src})', buildingNoSrc: 'building v{v}', lastDone: 'Last done: {cr}', relAria: 'Release: {text}',
-    lastChange: 'Last change:', doneOn: 'done {date}', noChangeYet: 'No change finished yet', nextStart: 'Next: start a change ({first})',
+    lastChange: 'Last change:', doneOn: 'done {date}', noChange: 'No change in progress', next: 'Next:',
+    typeNotSet: 'Type not set', setType: 'Set the type', setTypeAria: 'Set the type of {project}', setTypeTip: 'Types the command in a terminal. Nothing runs until you press Enter there.', typeAria: 'Type not set for {project}',
     start: 'Start a change', startAria: 'Start a change in {project}', startTip: 'Types the command in a terminal. Write the title between the quotes, then press Enter there.',
     track: 'Track as a change', trackAria: 'Track the unplanned work in {project} as a change', idleAria: 'No change in progress in {project}',
     unplanned: 'Unplanned work · not on the timeline', chatOnly: 'Chat open · no change yet', done: 'Done',

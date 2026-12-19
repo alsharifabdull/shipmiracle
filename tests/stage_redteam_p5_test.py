@@ -330,6 +330,14 @@ for label, mutate_ in (("a second session id", lambda a: setattr(a, "sid", a.sid
     _AP._PS_CHAIN_OVERRIDE = CH_OK
     a.sid = own_sid
     check("B1 %s: the owner's own chat then approves" % label, approved(a, "approved"), a.stage())
+a = to_approve("b1sdk")
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
+try:
+    o = a.prompt("approved")
+finally:
+    del os.environ["CLAUDE_CODE_ENTRYPOINT"]
+check("B1 an SDK chat: 'approved' does not approve and the reply names the SDK cause", not a.cr()["stages"]["approve"].startswith("done") and "SDK" in ctx_of(o), (a.stage(), ctx_of(o)[:200]))
+check("B1 an SDK chat: the owner's own chat then approves", approved(a, "approved"), a.stage())
 c = P("b1blk")
 c.prompt("go"); c.open(lane="fast"); c.exit_plan(); c.build(lines=2); c.test("FAIL", "`pytest` -> 1 failed"); c.build(lines=3); c.test("FAIL", "`pytest` -> 1 failed")
 check("B1 setup: blocked (verify_twice)", c.cr()["status"] == "blocked", c.cr())

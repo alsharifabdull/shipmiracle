@@ -189,6 +189,11 @@ function assetArgv(shipm, project, op, a) {
   if (!STAGES.includes(a.stage)) throw new Error('bad stage');
   return [[shipm, 'playbook', 'asset', 'add', path, '--stage', a.stage, '--purpose', String(a.purpose || ''), '--project', project]];
 }
+// The panel's "N folders not added" line: `shipm registry set NAME role project` is only TYPED (the owner may change `project` to `helper` before Enter). NAME is a folder name under the projects folder.
+function registerArgv(shipm, name) {
+  if (!SAFE_NAME.test(name) || name.startsWith('-') || name.startsWith('.')) throw new Error('unsafe folder name');
+  return [[shipm, 'registry', 'set', name, 'role', 'project']];
+}
 const joinCmds = cmds => cmds.map(line).join(' && ');
 
-module.exports = { RULES, MSG, PANEL_MSG, validate, check, clientSource, fmt, pyRepr, quote, line, joinCmds, charterArgv, apLevelArgv, backToGuidedArgv, allowArgv, safeArgv, stopArgv, cVerbArgv, asideArgv, interviewArgv, fromDraftArgv, assetArgv, STAGES, untilCheck, UNTIL, SAFE_NAME };
+module.exports = { RULES, MSG, PANEL_MSG, validate, check, clientSource, fmt, pyRepr, quote, line, joinCmds, charterArgv, apLevelArgv, backToGuidedArgv, allowArgv, safeArgv, registerArgv, stopArgv, cVerbArgv, asideArgv, interviewArgv, fromDraftArgv, assetArgv, STAGES, untilCheck, UNTIL, SAFE_NAME };

@@ -403,7 +403,7 @@ def run_one(runner, path):
         text += "\nINTERRUPTED: test-all was stopped"
     lines = text.splitlines()
     p = sum(1 for l in lines if re.match(r"PASS", l))
-    f = sum(1 for l in lines if re.match(r"FAIL ", l))
+    f = sum(1 for l in lines if re.match(r"FAIL ", l) and not re.match(r"FAIL \(\d+ failed\)\s*$", l))     # a closing 'FAIL (2 failed)' summary is not one more failure
     if f == 0 and any(l.startswith("FAILED:") and l[7:].strip() not in ("", "0", "[]") for l in lines):
         f = 1   # a summary "FAILED: <something>" is a failure; "FAILED: 0" / "FAILED: []" is not
     if (code != 0 or timed_out) and f == 0:

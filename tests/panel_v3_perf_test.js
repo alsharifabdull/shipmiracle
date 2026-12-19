@@ -10,6 +10,8 @@ const world = W.make('perf'); W.enter(world);
 const DATA = require('../vscode-ext/shipmiracle-panel/data.js'), { html } = require('../vscode-ext/shipmiracle-panel/panel.js'), REPORTS = require('../vscode-ext/shipmiracle-panel/reports.js');
 const med = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)], r1 = x => Math.round(x * 10) / 10;
 const LOAD = require('os').loadavg()[0], BUSY = LOAD > 12;               // timing budgets are skipped (not failed) when the machine is busy at the start; a busy machine proves nothing either way
+// CI factor: GitHub's shared runners (CI=true) are 2-4x slower than the owner's Mac, so on CI only the TIME limits are x3; sizes and counts stay as they are, and a Mac (CI unset) is unchanged.
+const CI_FACTOR = process.env.CI === 'true' ? 3 : 1, WARM_LIMIT = 100 * CI_FACTOR, TOUCH_LIMIT = 1000 * CI_FACTOR, FCP_LIMIT = 150 * CI_FACTOR;
 const budget = (name, ok, info) => { if (BUSY) console.log(`SKIP ${name}: load average ${LOAD.toFixed(1)} > 12 at start, NOT measured on an idle machine (${info})`); else check(name, ok, info); };
 const time = async f => { const t = process.hrtime.bigint(); const v = await f(); return [Number(process.hrtime.bigint() - t) / 1e6, v]; };
 
@@ -19,19 +21,17 @@ const time = async f => { const t = process.hrtime.bigint(); const v = await f()
   const crs = d0.projects.reduce((a, p) => a + (Array.isArray(p.cr) ? p.cr.length : 0), 0);
   check('collect() returns the 12 projects with their CRs (panel shows at most 5 per project) and the 500 reports', d0.projects.length === 12 && crs >= 40 && d0.reports.items.length === 500, JSON.stringify([d0.projects.length, crs, d0.reports.items.length]));
   let warms = [], warm = Infinity;                                               // best of 3 rounds of 7 calls (a noisy neighbour hits one round, not all three)
-  for (let round = 0; round < 3; round++) { const w = []; for (let i = 0; i < 7; i++) w.push((await time(() => DATA.collect()))[0]); if (med(w) < warm) { warm = med(w); warms = w; } if (warm < 100) break; }
+  for (let round = 0; round < 3; round++) { const w = []; for (let i = 0; i < 7; i++) w.push((await time(() => DATA.collect()))[0]); if (med(w) < warm) { warm = med(w); warms = w; } if (warm < WARM_LIMIT) break; }
   console.log(`PERF collect(): cold ${r1(cold)} ms (12 x shipm report panel + 12 x shipm agents check + git), warm median ${r1(warm)} ms (min ${r1(Math.min(...warms))}, max ${r1(Math.max(...warms))}) over 7 calls`);
-  budget('budget: collect() warm < 100 ms (median of 7, best of up to 3 rounds)', warm < 100, r1(warm) + ' ms');
+  budget('budget: collect() warm < ' + WARM_LIMIT + ' ms (100 ms x CI factor ' + CI_FACTOR + '; median of 7, best of up to 3 rounds)', warm < WARM_LIMIT, r1(warm) + ' ms');
   check('cold collect() stays under the 3 s per-call timeout (the 12 CLI calls run in parallel, not one after the other)', cold < 6000, r1(cold) + ' ms');
   // a change of one project's CR log invalidates only that project's cache entry
   const target = world.dirs[0];
   const crLog = path.join(world.state, 'v1', 'cr', fs.readdirSync(path.join(world.state, 'v1', 'cr'))[0]); fs.appendFileSync(crLog, ''); const bump = new Date(Date.now() + 5000); fs.utimesSync(crLog, bump, bump);      // a changed mtime = a changed log
   const [afterTouch] = await time(() => DATA.collect());
   console.log(`PERF collect() after touching one project's CR log: ${r1(afterTouch)} ms`);
-  check('budget: collect() after one project changed < 1 s (one CLI call, not twelve)', afterTouch < 1000, r1(afterTouch) + ' ms');
+  check('budget: collect() after one project changed < ' + TOUCH_LIMIT + ' ms (1 s x CI factor ' + CI_FACTOR + '; one CLI call, not twelve)', afterTouch < TOUCH_LIMIT, r1(afterTouch) + ' ms');
 
-  // CI factor: GitHub's shared runners (CI=true) are 2-4x slower than the owner's Mac, so on CI only the TIME limits are x3; sizes and counts stay as they are, and a Mac (CI unset) is unchanged.
-  const CI_FACTOR = process.env.CI === 'true' ? 3 : 1, FCP_LIMIT = 150 * CI_FACTOR;
   // a load whose paint timeline has no first-contentful-paint entry reports -1 (headless Chrome on a busy runner): such a load measured nothing, so it is left out, but at least 3 of the 5 must have measured
   const fcpValid = a => a.filter(x => x > 0), fcpMed = a => fcpValid(a).length ? med(fcpValid(a)) : Infinity, fcpOk = a => fcpValid(a).length >= 3 && fcpMed(a) < FCP_LIMIT;
   // page build in node

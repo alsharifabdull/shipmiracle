@@ -1,4 +1,4 @@
-// The two-level timeline in real headless Chrome at 315 px (and 280 / 360 for overflow), light and dark: no sideways scroll, text contrast >= 4.5, the buttons are keyboard reachable and post the right
+// The two-level timeline in real headless Chrome at 315 px (and 280 / 360 for overflow), light, dark and high contrast (the grey idle rail of every card, with and without a playbook, is checked at all three widths): no sideways scroll, text contrast >= 4.5, the buttons are keyboard reachable and post the right
 // message, the History disclosure opens and closes with the keyboard, a screenshot of each of the main states. Starts Chrome only through tests/chrome_helper.js (via panel_cdp.js); skips without Chrome.
 // Screenshots are written only when TL_SHOTS_DIR names a folder. Run: node tests/panel_timeline_ui_test.js
 require('./shipmiracle_isolation').apply();
@@ -21,23 +21,31 @@ const states = {
   unplanned: F.mk('unplanned-app', 'software', { state: 'working', chatOpen: true, dirty: 4, release: rel(), history: hist }),
   talking: F.mk('talking-app', 'software', { chatOpen: true, release: rel(), history: hist }),
   norelease: F.mk('norel-app', 'app', { release: { last: null, working: { version: '1.0', source: 'Xcode' }, since: { changes: 0, commits: 0 } }, history: [] }),
+  legacy: F.STATES.find(x => x.state === 'noplaybook').p,
   content: F.mk('blog', 'content', { release: { last: null, working: null, since: { changes: 0, commits: 0 } }, history: [Hs('CR-004', 'Spring post', 'delivered', '2026-10-09', null)] })
 };
 const names = Object.keys(states);
 (async () => {
   const S = await D.session({ size: '345,900' });
   try {
-    for (const theme of ['light', 'dark']) {
-      const f = S.file('tl-' + theme, D.page(theme, { projects: names.map(n => states[n]), capabilities: { release: true } }));
+    for (const theme of ['light', 'dark', 'hc']) {
+      const f = S.file('tl-' + theme, D.page(theme, { projects: names.map(n => states[n]), capabilities: { release: true, interview: true } }));
       for (const w of [315, 280, 360]) {
         await S.load(f, w); await S.ev(D.LIB);
         const T = `[${theme} ${w}px] `;
         check(T + 'no sideways scroll with every state on the page', await S.ev(D.NO_HSCROLL));
+        // the always-visible timeline: the grey idle rail on every card with no open change, and on the card with no playbook
+        const idleCards = ['idle-app', 'ready-app', 'unplanned-app', 'talking-app', 'norel-app', 'blog', 'legacy-app'];
+        const ir = await S.ev(`(() => { const out = {}; for (const n of ${JSON.stringify(idleCards)}) { const c = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === n), r = c && c.querySelector('.rail'); out[n] = !r ? null : { idle: r.classList.contains('idle'), steps: r.querySelectorAll('.rs').length, nonNext: r.querySelectorAll('.rs:not(.s-next)').length, cur: r.querySelectorAll('[aria-current]').length, words: [...r.querySelectorAll('.rw')].map(x => x.textContent).join(' '), fit: r.scrollWidth <= r.clientWidth + 1, cardFit: r.getBoundingClientRect().right <= c.getBoundingClientRect().right + 0.5, dotOp: getComputedStyle(r.querySelector('.dt')).opacity }; } return out; })()`);
+        check(T + 'the grey idle rail is on all ' + idleCards.length + ' cards with no open change (with and without a playbook): 7 steps, all hollow, no aria-current, inside the card', idleCards.every(n => ir[n] && ir[n].idle && ir[n].steps === 7 && ir[n].nonNext === 0 && ir[n].cur === 0 && ir[n].fit && ir[n].cardFit), JSON.stringify(ir));
+        check(T + 'idle rail words: Brief Plan OK Build Test Review Done (software / app / no playbook), Write / Check for content', ['idle-app', 'norel-app', 'legacy-app'].every(n => ir[n].words === 'Brief Plan OK Build Test Review Done') && ir.blog.words === 'Brief Plan OK Write Check Review Done', JSON.stringify([ir['idle-app'].words, ir.blog.words, ir['legacy-app'].words]));
+        check(T + 'idle rail dots are fainter than a live rail (opacity < 1) except in high contrast, where they stay fully drawn', theme === 'hc' ? ir['idle-app'].dotOp === '1' : Number(ir['idle-app'].dotOp) < 1, ir['idle-app'].dotOp);
         if (w !== 315) continue;
         const low = (await S.ev(D.TEXT_IN('.card *'))).filter(x => x.ratio < 4.5);
         check(T + 'every visible text has contrast >= 4.5', low.length === 0, JSON.stringify(low.slice(0, 5)));
         const txt = n => S.ev(`(() => { const c = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === ${JSON.stringify(n)}); return c ? c.innerText : ''; })()`);
-        check(T + 'idle card shows the release line and Last change, and no rail', /Released v1\.0 · 12 Oct · nothing new since/.test(await txt('idle-app')) && /Last change: CR-011/.test(await txt('idle-app')) && !(await S.ev(`!![...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'idle-app').querySelector('.rail')`)));
+        check(T + 'idle card shows the release line, the grey rail, "No change in progress", Last change and Next: Start a change', /Released v1\.0 · 12 Oct · nothing new since/.test(await txt('idle-app')) && /No change in progress/.test(await txt('idle-app')) && /Last change: CR-011/.test(await txt('idle-app')) && /Next:\s*Start a change/.test(await txt('idle-app')) && await S.ev(`!![...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'idle-app').querySelector('.rail.idle')`));
+        check(T + 'a card with no playbook shows the grey rail, "Type not set" and the Set the type button (one primary only: Open chat)', /Type not set/.test(await txt('legacy-app')) && /Set the type/.test(await txt('legacy-app')) && await S.ev(`(() => { const c = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'legacy-app'); return c.querySelectorAll('.btn.primary').length === 1 && c.querySelector('.btn.primary').textContent.trim() === 'Open chat' && c.querySelector('.rail.idle') !== null; })()`));
         check(T + 'planning card shows "working on v1.1" and the rail ends in Done', /working on v1\.1 · 2 changes done/.test(await txt('plan-app')) && await S.ev(`[...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'plan-app').querySelectorAll('.rail .rw')[6].textContent === 'Done'`));
         check(T + 'ready card shows the Mark button', /v1\.1 ready · 3 changes done since v1\.0/.test(await txt('ready-app')) && /Mark v1\.1 released/.test(await txt('ready-app')));
         check(T + 'unplanned and talking cards say so', /Unplanned work · not on the timeline/.test(await txt('unplanned-app')) && /Track as a change/.test(await txt('unplanned-app')) && /Chat open · no change yet/.test(await txt('talking-app')));
@@ -49,6 +57,11 @@ const names = Object.keys(states);
         await S.ev(`window.__msgs.length = 0; [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'idle-app').querySelector('.tlcr').click()`);
         const m2 = await S.ev('JSON.stringify(window.__msgs)');
         check(T + 'Start a change posts {act:tlcr, project} and does not open the chat', /"act":"tlcr"/.test(m2) && !/"type":"open"/.test(m2) && JSON.parse(m2).length === 1, m2);
+        await S.ev(`window.__msgs.length = 0; [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'legacy-app').querySelector('.tlset').click()`);
+        const m3 = await S.ev('JSON.stringify(window.__msgs)');
+        check(T + 'Set the type posts {type:describe, op:start, project, mode} only (the extension types the interview, never Enter) and does not open the chat', /"type":"describe"/.test(m3) && /"op":"start"/.test(m3) && /"mode":"(short|long)"/.test(m3) && /"project":"legacy-app"/.test(m3) && !/"type":"open"/.test(m3) && JSON.parse(m3).length === 1, m3);
+        const tgt = await S.ev(`(() => { const b = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'legacy-app').querySelector('.tlset'), r = b.getBoundingClientRect(); return { h: Math.round(r.height), tag: b.tagName, tab: b.tabIndex }; })()`);
+        check(T + 'Set the type is a native button in the tab order, at least 26 px high', tgt.tag === 'BUTTON' && tgt.tab >= 0 && tgt.h >= 26, JSON.stringify(tgt));
         // History: keyboard open / close, kept across a redraw (state), card does not open the chat
         const hbSel = `[...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'idle-app').querySelector('.tlhb')`;
         await S.ev(`window.__msgs.length = 0; ${hbSel}.focus()`);
@@ -69,7 +82,7 @@ const names = Object.keys(states);
         // focus order inside a card: every control is a native button, reachable by Tab, with a visible focus ring
         const tabs = await S.ev(`(() => { const c = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === 'ready-app'); return [...c.querySelectorAll('.tlmark, .tlhb')].map(b => ({ tag: b.tagName, tab: b.tabIndex, h: Math.round(b.getBoundingClientRect().height), outline: getComputedStyle(b).outlineStyle })); })()`);
         check(T + 'timeline controls are native buttons in the tab order, at least 24 px high', tabs.length === 2 && tabs.every(b => b.tag === 'BUTTON' && b.tab >= 0 && b.h >= 24), JSON.stringify(tabs));
-        if (SHOTS) for (const n of ['idle', 'planning', 'ready', 'unplanned']) {
+        if (SHOTS) for (const n of ['idle', 'planning', 'ready', 'unplanned', 'legacy']) {
           const r = await S.ev(`(() => { const c = [...document.querySelectorAll('.card')].find(c => c.querySelector('.name').textContent === ${JSON.stringify(states[n].name)}), b = c.getBoundingClientRect(); return { x: b.x, y: b.y + scrollY, w: b.width, h: b.height }; })()`);
           fs.writeFileSync(path.join(SHOTS, `timeline-${n}-${theme}-315.png`), await S.shot({ x: r.x, y: r.y, width: r.w, height: r.h }, 2));
         }

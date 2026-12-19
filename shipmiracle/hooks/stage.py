@@ -28,6 +28,8 @@ HEDGE = re.compile(r"\b(but|however|except|unless|first|before|after|explain|why
 APPROVAL_MAX = 40
 CAP = 2                                                  # refusals per kind per turn (cr_continue: once; cr_blocked: no cap)
 NO_CAP = ("cr_blocked", "limit_near", "asset_changed")
+SDK_REFUSAL = ("Your words were not taken as approval: this chat was started through the SDK (CLAUDE_CODE_ENTRYPOINT=sdk-*), and only a chat the owner "
+               "opened in Terminal or VS Code counts. Approve the plan in that chat, or run it from there.")
 LOOP_MAX = 8                                             # asset_changed has no per-turn cap but a Stop that is refused this often in one turn passes (no endless Stop loop)
 NO_BYPASS = ("cr_blocked", "limit_near", "asset_changed")
 HARD = ("asset_changed",)                                # blocks at level warn too (F5: a changed toolbox asset never reaches Deliver on a warn-only project)
@@ -39,6 +41,8 @@ PLAN_STAGES = ("scope", "plan")
 # ---------------------------------------------------------------- cheap gate (no Shipmiracle imports)
 def _engine(ctx) -> str:
     """config gate.engine; the env var SHIPMIRACLE_GATE_ENGINE counts only under SHIPMIRACLE_TEST=1 (otherwise it is ignored and logged)."""
+    if core.mode() == "helpers":
+        return "shadow"                                      # helpers mode (H014): the stage module only tracks and writes reports, whatever gate.engine says
     env = ctx.env.get("SHIPMIRACLE_GATE_ENGINE")
     if env:
         if ctx.env.get("SHIPMIRACLE_TEST") == "1":
@@ -111,6 +115,7 @@ class _C:
         self.auto = None                                     # {"main", "mpid", "branch"} inside a verified autopilot worktree (P6 T5)
         self.decisions = []                                  # auto_decision rows to emit once the transaction is closed
         self._run = None
+        self.flowless = False                                # shadow engine with no flow state (flow level off): QA evidence is the verifier's own verdict
 
     @property
     def level(self):
@@ -138,17 +143,23 @@ def stage(ctx):
         return None
     auto = None
     if _fold(os.path.dirname(ctx.pd)) != _fold(ctx.dev):
+        if eng == "shadow" and core.mode() == "helpers":
+            return None                                      # helpers mode never touches an autopilot worktree (it would approve by charter and refuse a Stop)
         auto = _auto_info(ctx)                               # flow handles projects directly under ~/Developer; we add verified autopilot worktrees (P6 T5)
         if auto is None:
             return None
     st = _read(os.path.join(ctx.state, "flow.%s.json" % ctx.sid))
+    flowless = False
     if not isinstance(st, dict) or not st.get("team_seen"):
-        return None
+        if eng != "shadow" or core.mode() != "helpers":
+            return None                                      # v1 + shadow still needs flow's team_seen (no QA pass or CR step without that evidence)
+        st, flowless = (st if isinstance(st, dict) else {}), True    # helpers mode tracks without flow's team_seen (flow level off, H014); only here, so a later switch to playbook inherits no evidence-free QA pass
     pid = _pid(ctx.pd)                                       # a worktree has its OWN change-request log (keyed by its own path)
     if not (_has_playbook(ctx, pid) if auto is None else _has_playbook(ctx, auto["mpid"], auto["main"])):
         return None
     c = _C(ctx, eng, pid, st, _sess_load(ctx))
     c.auto = auto
+    c.flowless = flowless
     ev = ctx.event
     creates = (ev == "PostToolUse" and ctx.tool_name == "ExitPlanMode") or ev == "SubagentStop"
     if not creates and not _has_log(ctx, pid):
@@ -388,9 +399,12 @@ def _approval(data) -> bool:
     """The owner approves a plan with a SHORT message: an approval word first, at most 40 characters, no question mark, no question or hedge word.
     A question about the plan ('how would you implement step 2?') is not approval. The word lists are plan_approval's (NEGATE); only tightened here."""
     prompt = data.get("prompt")
-    if not isinstance(prompt, str) or hio.panel_or_slash(prompt):
+    if not isinstance(prompt, str):
         return False
-    p = prompt.strip().lower()
+    ot = hio.owner_text(prompt)                              # slim guard T3a: only the owner's own words (no tag anywhere, quoted material removed)
+    if not ot:
+        return False
+    p = ot.strip().lower()
     if not p or len(p) > APPROVAL_MAX or "?" in p or "\uff1f" in p or "\u061f" in p:
         return False
     if not APPROVE_HEAD.match(p) or HEDGE.search(p):
@@ -657,8 +671,8 @@ def _emit_refusals(c, refs, cr, stage_name):
 # ---------------------------------------------------------------- UserPromptSubmit
 def _on_prompt(c, engine, store):
     prompt = c.ctx.data.get("prompt")
-    if not isinstance(prompt, str) or _hand_back(prompt) or hio.panel_or_slash(prompt):
-        return None                                          # a hand-back is not the owner: it neither approves nor unblocks nor starts a turn
+    if not isinstance(prompt, str) or _hand_back(prompt) or hio.panel_or_slash(prompt) or not hio.owner_text(prompt):
+        return None                                          # a hand-back, a relay (any tag), or only quoted words is not the owner: it neither approves nor unblocks nor starts a turn
     c.sess.update(refusals={}, stage_event=False, continued=False, bypass_logged=False, asset_loop_noted=False)
     c.sess.pop("pending_ctx", None)
     c.dirty = True
@@ -674,14 +688,16 @@ def _on_prompt(c, engine, store):
 
         def trusted(action):
             if not trust:
-                trust.append(_owner_check(c, action)[0])
-            return trust[0]
+                trust.append(_owner_check(c, action))
+            return trust[0][0]
         if cr["status"] == "blocked" and trusted("unblock"):
             _try(engine, work, trs, engine.unblock, work, cr["id"], owner)
         if cr["hold"] and cr["status"] == "open" and trusted("release"):
             _try(engine, work, trs, engine.release, work, cr["id"], owner)
         if words and cr["status"] == "open" and cr["stage"] == "approve" and trusted("approve"):
             _try(engine, work, trs, engine.advance, work, cr["id"], "approve", c.ev("owner_prompt", "owner", {"owner_words": True, "plan_sha": cr["plan_sha"]}), c.rules)
+        if not trs and trust and not trust[0][0] and "SDK" in trust[0][1]:
+            return SDK_REFUSAL, trs                                  # say WHY an approval was not taken (the chat was started through the SDK), never silent
         return (_na_text(c, work, engine) if trs else None), trs
 
     text = _tx(c, store, fn)
@@ -733,7 +749,7 @@ def _on_plan(c, engine, store, diffstat):
     ti = c.ctx.data.get("tool_input")
     plan = ti.get("plan") if isinstance(ti, dict) and isinstance(ti.get("plan"), str) else ""
     sha = hashlib.sha256(plan.encode("utf-8", "replace")).hexdigest()
-    arch = c.st.get("arch_ts")
+    arch = c.st.get("arch_ts") or (c.sess.get("arch_ts") if c.flowless else None)       # flowless: the planner's stop time is kept by this module itself (see _on_subagent_stop)
     arch = int(arch) if isinstance(arch, (int, float)) and not isinstance(arch, bool) else 0
     work0 = store.load(c.pd)
     snap = None
@@ -759,6 +775,8 @@ def _on_plan(c, engine, store, diffstat):
             _try(engine, work, trs, engine.advance, work, cr["id"], "plan",
                  c.ev("plan_presented", "planner", {"plan_sha": sha, "role_ts": arch, "role": "plan"}), c.rules)
         _auto_approve(c, engine, work, trs)
+        if not trs and trust and not trust[0][0] and "SDK" in trust[0][1]:
+            return SDK_REFUSAL, trs                                  # say WHY an approval was not taken (the chat was started through the SDK), never silent
         return (_na_text(c, work, engine) if trs else None), trs
 
     text = _tx(c, store, fn)
@@ -816,6 +834,8 @@ def _lens_of(c, lens_text, atype, default_role):
 def _on_subagent_stop(c, engine, store, diffstat, types):
     from . import flow as F
     role = _stopped_role(c)
+    if c.flowless and role == "plan":
+        c.sess["arch_ts"], c.dirty = c.now, True             # no flow state (flow level off): flow's arch_ts does not exist, so the planner's stop time is kept here
     if role not in ("scope", "build", "test", "review", "design"):
         return None
     atype = c.ctx.agent_type or role
@@ -842,7 +862,7 @@ def _on_subagent_stop(c, engine, store, diffstat, types):
     ed = {}
     if role == "test":
         verdict, counts, _l = F.parse_verdict(msg, F.TEST_VERDICTS)
-        qa_ok = verdict == "PASS" and F.qa_eval(c.st, "strict")[0] == "passed"
+        qa_ok = verdict == "PASS" and (c.flowless or F.qa_eval(c.st, "strict")[0] == "passed")
         ed = _evidence(msg)
     elif role == "review":
         verdict, _c, lt = F.parse_verdict(msg, F.REVIEW_VERDICTS)

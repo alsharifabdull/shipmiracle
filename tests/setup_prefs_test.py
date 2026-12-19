@@ -31,7 +31,7 @@ def stored():
     return {k: config.get(k, None) for k in onboard_keys}
 
 
-onboard_keys = ("prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.keep_awake", "prefs.notify")
+onboard_keys = ("prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.keep_awake", "prefs.notify", "prefs.hooks")
 
 
 class Asker:
@@ -68,9 +68,9 @@ def steps(action):
 F.reset()
 a = Asker()
 rc, lines = go(a)
-check("O1: exactly 5 choice prompts (Enter x5)", len(a.choices()) == 5, a.choices())
+check("O1: exactly 6 choice prompts (Enter x6)", len(a.choices()) == 6, a.choices())
 st = stored()
-check("O1: the 5 config keys hold the defaults", st["prefs.lang"] == "en" and st["prefs.autonomy"] == "normal" and st["prefs.keep_awake"] is True and st["prefs.notify"] == "vscode" and st["paths.projects_dir"], st)
+check("O1: the 6 config keys hold the defaults (hooks: full on a machine whose guards are not off)", st["prefs.hooks"] == "full" and st["prefs.lang"] == "en" and st["prefs.autonomy"] == "normal" and st["prefs.keep_awake"] is True and st["prefs.notify"] == "vscode" and st["paths.projects_dir"], st)
 check("O1: one manifest step for the choices", len(steps("prefs")) == 1 and sorted(steps("prefs")[0]["keys"]) == sorted(onboard_keys), steps("prefs"))
 check("O1: ends ready, exit 0 (Connect verified the missing items)", rc == 0 and any("Ready: yes" in l for l in lines), (rc, lines[-6:]))
 check("O1: the three stages are printed", lines[0].startswith("This computer:") and "Check" in lines and any(l.startswith("Quick setup") for l in lines) and any(l.startswith("Connect (") for l in lines), lines[:12])
@@ -91,7 +91,7 @@ a = Asker({"Language": "arabic", "Notifications": "none"})
 lines = []
 ctx = run.Ctx(say=lines.append, ask=a)
 onboard.run_prefs(ctx)
-check("O5: --prefs asks the 5 again with the current answers in brackets", len(a.choices()) == 5 and "[English]" in a.choices()[0] and "[Normal]" in a.choices()[2], a.choices())
+check("O5: --prefs asks the 6 again with the current answers in brackets", len(a.choices()) == 6 and "[English]" in a.choices()[0] and "[Normal]" in a.choices()[2], a.choices())
 st = stored()
 check("O5: changed answers are saved", st["prefs.lang"] == "ar" and st["prefs.notify"] == "none" and st["prefs.autonomy"] == "normal", st)
 check("O5: a second recorded step exists", len(steps("prefs")) == 2)
@@ -162,7 +162,7 @@ check("O8: --check text uses the cross symbol for rows that do not exist here (-
 a = Asker()
 os.environ["SHIPMIRACLE_FAKE_OS"] = "wsl"
 qs = onboard.questions()
-check("O8: keep-awake is not asked on WSL (4 choices); system pop-ups are not offered", [q["key"] for q in qs] == ["prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.notify"] and [v for v, _ in qs[-1]["opts"]] == ["vscode", "none"], [q["key"] for q in qs])
+check("O8: keep-awake is not asked on WSL (5 choices); system pop-ups are not offered", [q["key"] for q in qs] == ["prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.notify", "prefs.hooks"] and [v for v, _ in qs[-2]["opts"]] == ["vscode", "none"], [q["key"] for q in qs])
 os.environ["SHIPMIRACLE_FAKE_OS"] = "macos"
 res_unsupported_ready = all(r["state"] != "red" for r in res["rows"] if not r["os_supported"])
 check("O8: a row that does not exist here never turns the Check red", res_unsupported_ready)
@@ -244,9 +244,9 @@ F.reset()
 rc, lines = go(Asker(), ascii_mode=False)
 check("unicode symbols appear when the terminal can show them", any("✓" in l for l in lines) or any("✓" in l for l in onboard.render_check(json.loads(run.check(as_json=True)), run.Ctx(ascii_mode=False))))
 F.reset()
-rc, out, err = F.cli("init", "--prefs", "--lang", "ar", "--folder", "~/Developer", "--autonomy", "step", "--awake", "no", "--notify", "none", env={"SHIPMIRACLE_FAKE_OS": "macos"})
+rc, out, err = F.cli("init", "--prefs", "--lang", "ar", "--folder", "~/Developer", "--autonomy", "step", "--awake", "no", "--notify", "none", "--hooks", "helpers", env={"SHIPMIRACLE_FAKE_OS": "macos"})
 st = stored()
-check("flags: --prefs with all five flags asks nothing and stores them", rc == 0 and "Language for reports?" not in out and st == {"prefs.lang": "ar", "paths.projects_dir": "~/Developer", "prefs.autonomy": "step", "prefs.keep_awake": False, "prefs.notify": "none"}, (rc, out, err, st))
+check("flags: --prefs with all six flags asks nothing and stores them (hooks helpers is only stored: hooks.dispatcher stays as it was)", rc == 0 and "Language for reports?" not in out and config.get("hooks.dispatcher") == "legacy" and st == {"prefs.lang": "ar", "paths.projects_dir": "~/Developer", "prefs.autonomy": "step", "prefs.keep_awake": False, "prefs.notify": "none", "prefs.hooks": "helpers"}, (rc, out, err, st))
 rc, out, err = F.cli("init", "--lang", "ar")
 check("flags: --lang without --prefs is a usage error (exit 2)", rc == 2, (rc, out, err))
 rc, out, err = F.cli("init", "--prefs", "--lang", "fr")
@@ -332,7 +332,7 @@ class EofAfter:
     def __init__(self, n, **kw): self.n, self.prompts = n, []
     def __call__(self, prompt):
         self.prompts.append(prompt)
-        if len([p for p in self.prompts if "/5 " in p or "/4 " in p]) > self.n and ("?" in prompt):
+        if len([p for p in self.prompts if "/6 " in p or "/5 " in p]) > self.n and ("?" in prompt):
             raise EOFError
         return "y" if "[y/N]" in prompt else ""
 F.reset()
@@ -388,7 +388,7 @@ def pty_run(args, chunks, env_extra=None, timeout=60):
             out += x
         elif chunks:
             c = chunks.pop(0)
-            if c == b"SIGINT" and b"1/5" not in out and b"[y/N]" not in out:
+            if c == b"SIGINT" and b"1/6" not in out and b"[y/N]" not in out:
                 chunks.insert(0, c)                    # wait until Quick setup is on screen
                 continue
             if c == b"SIGINT":
@@ -421,7 +421,7 @@ def wrote_engine():
 
 
 F.reset()
-rc, out = pty_run(["init"], [b"\n"] * 5 + [b"\x04"])
+rc, out = pty_run(["init"], [b"\n"] * 6 + [b"\x04"])
 check("D5b: pty, Ctrl-D at the first y/N question of Connect: pause message, exit 130, newline printed after the ^D", rc == 130 and "Setup paused. Run shipm init to continue." in out and "not confirmed" not in out, (rc, out[-500:]))
 check("D5b: nothing was applied after the Ctrl-D (no hooks in settings.json, no engine.dir / hooks.dispatcher in the config)", not wrote_engine(), out[-300:])
 check("D5b: the place is remembered for the next run", run.Ctx().init_state.get("connect_next") == "projects", run.Ctx().init_state)
@@ -429,7 +429,7 @@ F.reset()
 rc, out = pty_run(["init"], [b"\x04"])
 check("D5b: pty, Ctrl-D at the first Quick setup question: paused (130), nothing applied, no choices stored", rc == 130 and "Setup paused" in out and not wrote_engine() and stored()["prefs.lang"] is None and "Saved in" not in out, (rc, out[-400:], stored()))
 F.reset(logins=False)
-rc, out = pty_run(["init"], [b"\n"] * 5 + [b"\x04"])
+rc, out = pty_run(["init"], [b"\n"] * 6 + [b"\x04"])
 check("D5b: pty, Ctrl-D at a 'Press Enter' prompt: paused (130), nothing applied", rc == 130 and "Setup paused" in out and not wrote_engine(), (rc, out[-400:]))
 F.reset()
 before = F.snapshot(F.HOME, F.CFG)
@@ -574,6 +574,15 @@ check("O9: the JSON minus the new fields is exactly today's shape (v:1, same row
 TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|eyJ[A-Za-z0-9_-]{10,}\.|AKIA[0-9A-Z]{16}|\b[A-Za-z0-9+/_=-]{40,}\b")
 bad = [l for l in ALL_OUT if TOKEN.search(re.sub(r"\S*/\S*", "", l))]      # file paths are long but are not secrets
 check("O11: no token-shaped string in anything Check, Quick setup or Connect printed (%d lines)" % len(ALL_OUT), len(ALL_OUT) > 40 and not bad, bad[:3])
+# the "Helpers only" recommendation follows the guards-off MARKER (claude half), not config/gate-deny.off
+_mk = F.STATE / "v1" / "guards-off.json"; _mk.parent.mkdir(parents=True, exist_ok=True)
+_gd_before = onboard.guards_off()
+_mk.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["claude"]}))
+_gd_marker = onboard.guards_off()
+_mk.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["git"]}))
+_gd_git = onboard.guards_off()
+_mk.unlink()
+check("onboard.guards_off(): no marker False, marker with the claude half True, git half only False", _gd_before is False and _gd_marker is True and _gd_git is False, (_gd_before, _gd_marker, _gd_git))
 check("nothing real was touched (settings.json, agents, LaunchAgents, link, config, state fingerprints equal)", F.real_unchanged())
 
 print("\n%d checks" % n_checks)

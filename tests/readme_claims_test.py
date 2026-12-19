@@ -203,8 +203,8 @@ check("old banners are gone: no banner-*.png in docs/images or in the README, an
 check("README intro says it manages and organizes all your AI projects (plans, approvals, memory, status)",
       "Shipmiracle keeps every project you build with AI agents in one VS Code panel, with plans, approvals, memory and status for each project." in _readme_body
       and "One place for every project." in _readme_body)
-check("README names the ten roles and the 44 features in 7 groups", _readme_body.count("<details>") == 7 + 5
-      and sum(1 for ln in _readme_body.splitlines() if re.match(r"\| \*\*.+\*\* \|", ln)) == 44, (_readme_body.count("<details>"),))
+check("README names the ten roles and the 45 features in 7 groups", _readme_body.count("<details>") == 7 + 5
+      and sum(1 for ln in _readme_body.splitlines() if re.match(r"\| \*\*.+\*\* \|", ln)) == 45, (_readme_body.count("<details>"),))
 check("README says it runs locally on macOS, Linux and WSL 2 with Linux and WSL 2 experimental", "Runs locally on macOS, Linux and Windows (through WSL 2); Linux and WSL 2 are experimental." in _readme_body)
 check("README's three shipm install commands are the documented ones", re.search(r"git clone https://github\.com/[A-Za-z0-9-]+/shipmiracle ~/Developer/shipmiracle\ncd ~/Developer/shipmiracle\n\./bin/shipm init\n", _readme_body) is not None)   # no literal login here: the login is allowed only in README/LICENSE/.github, not in tests
 check("README states the Linux label (owner confirmed Experimental, 24 Oct)", "Linux and WSL 2: experimental" in texts.get("README.md", ""))

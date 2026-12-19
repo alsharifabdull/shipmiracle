@@ -72,15 +72,6 @@ function subtitle(p) {                                     // [text, tone]; prio
   if (f) return [p.lastCommit ? 'Idle · last commit ' + ago(now - p.lastCommit) : 'Idle', ''];
   return ['No flow data for this project yet', ''];
 }
-function flowStrip(f) {
-  if (!f || !f.steps) return '';
-  const act = (f.running || [])[0];
-  const li = STEPS.map(([k, w]) => {
-    const s = f.steps[k] || 'next', cur = s === 'current', model = cur && act && act.model && k !== 'ok' ? ' · ' + esc(mdl(act.model)) : '';
-    return `<li class="ts ${s === 'done' ? 'done' : cur ? 'cur' : 'next'}" aria-label="${w}: ${s === 'done' ? 'done' : cur ? 'in progress' + (model ? ' with ' + esc(mdl(act.model)) : '') : 'not yet'}"${cur ? ' aria-current="step"' : ''}><i class="td"></i>${w}${model}</li>`;
-  }).join('');
-  return `<ol class="tflow" aria-label="Team flow: scope, plan, your OK, build, QA, review">${li}</ol>`;
-}
 function flowMeta(f) {                                     // who is working (grey), what QA did, whether the plan came from the architect
   if (!f) return '';
   const A = f.running || [], ms = [...new Set(A.map(a => mdl(a.model)).filter(Boolean))].join('/');
@@ -218,14 +209,14 @@ function marksOf(p, st) {
     else if (st.id === 'cpause' && st.tone === 'red') s[idx] = 'fail';
     else if (st.id === 'approval' || st.id === 'cpause') s[idx] = 'wait';
     else if (['blocked', 'hardstop', 'frozen'].includes(st.id)) s[idx] = 'blk';
-  } else if (fin && fin.status === 'delivered' && !TL.on(p)) s = s.map(() => 'done');       // (with the timeline an idle project draws no rail at all, never an all-done one)
+  } else if (fin && fin.status === 'delivered' && !TL.on(p)) s = s.map(() => 'done');       // (with the timeline an idle project draws the grey idle rail, never an all-done one)
   const ms = STAGE_IDS.map((id, i) => ({ id, name: names[i], s: s[i], first: s[i] === 'fail' && a && a.stage === 'do', twice: st.id === 'verify-twice' && s[i] === 'fail' }));
   ms.cur = idx; return ms;
 }
 const stepMeaning = (p, id) => { const m = S.steps.meanings[id], ty = (p.playbook && p.playbook.type) || 'software'; return typeof m === 'string' ? m : (m[ty] || m.software); };
 function vDate(v) { const d = v && v.date ? new Date(v.date) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''; }
 // The step timeline (option A of revision v2): a dot on a line with the word under it; every step is a button (tap for detail). Not colour alone: the dot's shape and glyph, the line and the bold word say it too.
-function rail(p, st, ms) {
+function rail(p, st, ms, idle = false) {
   const v = p.lastVerdict, names = ms.map(m => m.name);
   const li = ms.map((m, i) => {
     const w = S.strip.marks[m.s === 'fail' ? (m.twice ? 'fail2' : m.first ? 'fail1' : 'fail') : m.s];
@@ -234,7 +225,13 @@ function rail(p, st, ms) {
     const rep = m.s === 'done' && hasV && v.report ? v.report : '';
     return `<li class="rsi ${m.s === 'done' ? 'ld' : ''}"><button type="button" class="rs s-${m.s}" data-step="${m.id}" data-detail="${esc(detail)}" data-report="${esc(rep)}" data-name="${esc(m.name)}" data-project="${esc(p.name)}" aria-expanded="false" aria-label="${esc(t('steps.ariaOne', { name: m.name, word: w }))}"${i === ms.cur ? ' aria-current="step"' : ''}${m.s === 'skip' ? ` title="${esc(t('steps.skipTip'))}"` : ''}><i class="dt" aria-hidden="true">${S.strip.glyph[m.s]}</i><span class="rw">${esc(m.name)}</span></button></li>`;
   }).join('');
-  return `<div class="railw"><ol class="rail" aria-label="${esc(t('steps.aria', { names: names.join(', ') }))}">${li}</ol></div><div class="rdetail" data-rdetail role="region" aria-label="${esc(t('steps.title'))}" hidden></div>`;
+  return `<div class="railw"><ol class="rail${idle ? ' idle' : ''}" aria-label="${esc(t('steps.aria', { names: names.join(', ') }))}">${li}</ol></div><div class="rdetail" data-rdetail role="region" aria-label="${esc(t('steps.title'))}" hidden></div>`;
+}
+// The grey rail of a card with no open change (or no playbook at all): seven hollow steps, no current step. Words as for the type; the last step always reads "Done".
+function idleRail(p, st) {
+  const names = stageNames(p).slice(); names[names.length - 1] = t('tl.done');
+  const ms = STAGE_IDS.map((id, i) => ({ id, name: names[i], s: 'next', first: false, twice: false })); ms.cur = -1;
+  return rail(p, st, ms, true);
 }
 function nextLine(p, st, ms) {
   if (['held', 'integrity', 'frozen', 'limit', 'noplaybook', 'idle', 'delivered', 'ap-ended'].includes(st.id) || ms.cur < 0) return '';
@@ -408,7 +405,7 @@ function menuHtml(p, st, i) {
   return `<div class="menu" id="m${i}" role="menu" aria-label="${esc(t('btn.more', { project: p.name }))}" hidden>${items.join('')}${rest.length ? `<div class="mh" role="presentation">${esc(t('menu.moreCrs'))}</div>${rest.map(c => `<div class="mn" role="presentation" dir="auto">${esc(c.id + ' ' + (c.title || '') + ' · ' + c.status)}</div>`).join('')}` : ''}</div>`;
 }
 const X = require('./cardx')({ t, esc, S, cap, crInfo, stageNames, STAGE_IDS, STEPS });             // F5-F9 card extras (Details, Set aside, Toolbox, Describe your work): see cardx.js
-const TLX = require('./timeline'), TL = TLX({ t, esc, S, crInfo, caps: () => X.getCtx().capabilities || {}, stageNames: p => stageNames(p) });   // two-level timeline (release line, idle block, History): see timeline.js
+const TLX = require('./timeline'), TL = TLX({ t, esc, S, crInfo, caps: () => X.getCtx().capabilities || {}, stageNames: p => stageNames(p), idleRail, typeButton: p => X.typeButton(p) });   // two-level timeline (release line, idle block, History): see timeline.js
 const { detailRegion, detailToggle, quietText, toolboxSheet, describeSheet, interviewBlock, asideRows, asideNotice, asideHealth, isAsideRow, asideOn, tbOn, ivOn } = X;
 function card(p, ls, i = 0, wk = null, cap = false) {
   const [ic, tone] = STATE[p.state] || STATE.idle, t0 = p.tokens, now = Date.now() / 1000, v3 = !!p.playbook, ci = crInfo(p), a = ci.active;
@@ -448,7 +445,7 @@ function card(p, ls, i = 0, wk = null, cap = false) {
     ${tlOn ? TL.releaseLine(p) : ''}${band}
     ${asideOn() && p.aside && p.aside.on && p.aside.backOnList ? `<div class="nhint backl">${esc(t('aside.backOnList', { why: p.aside.backOnList }))}</div>` : ''}
     ${st.id === 'cpause' ? '' : `<div class="sub${st.tone ? ' ' + st.tone : ''}" title="${esc(st.text)}">${esc(st.text)}</div>`}
-    ${tlOn && !ci.open.length ? TL.idleBlock(p, st) : v3 ? rail(p, st, ms) : flowStrip(p.flow)}
+    ${tlOn && !ci.open.length ? TL.idleBlock(p, st) : v3 ? rail(p, st, ms) : TL.typeBlock(p, st)}
     ${nl ? `<div class="nextl">${esc(nl)}</div>` : ''}
     ${p.quiet ? `<div class="nextl quietl" data-quiet>${esc(quietText(p.quiet))}</div>` : ''}
     ${dreg.html}
@@ -636,6 +633,13 @@ function ideasPane(data) {
   return `<label class="pselbar">Project<select class="psel" data-psel aria-label="Project">${opts}</select></label>${ideaAll(ps, ps, def)}${ps.map(q => ideaList(q, ps.map(x => x.name), ps)).join('')}`;
 }
 const KINDS = ['web', 'ios', 'python', 'api', 'home', 'notes', 'other'];
+function listingLine(data) {                              // ONE quiet line: folders that are real repos but not in the registry yet. Add only TYPES the command (extension.js regAddAction); it never runs.
+  const l = data.listing; if (!l || typeof l !== 'object') return '';
+  const warn = l.mode === 'corrupt' ? `<div class="hnote" role="status"><span>${esc(t('listing.corrupt'))}</span></div>` : '';
+  const names = Array.isArray(l.notAdded) ? l.notAdded.filter(n => typeof n === 'string') : [], n = Math.max(names.length, +l.count || 0);
+  if (!n || !names.length) return warn;
+  return warn + `<details class="hnote" data-listing><summary>${esc(n === 1 ? t('listing.one') : t('listing.many', { n }))}</summary>${names.map(x => `<div class="grow"><span>${esc(x)}</span><button class="btn" data-regadd="${esc(x)}" title="${esc(t('listing.addTip', { name: x }))}" aria-label="${esc(t('listing.addAria', { name: x }))}">${esc(t('listing.add'))}</button></div>`).join('')}</details>`;
+}
 function projectNotice(data) {                             // the result of the last New project / level switch, and the "Creating…" row
   const n = data.pnotice && (data.pnotice.text || data.pnotice), c = data.creating;
   return (c && c.name ? `<div class="pcreate" role="status">${svg('spin', 'spinning accent')}<span>Creating ${esc(c.name)}… (GitHub repo too, up to a minute)</span></div>` : '')
@@ -936,8 +940,6 @@ button.chip.hc{border:0;font:inherit;font-size:11px;cursor:pointer}button.chip.h
 .hclh{display:flex;align-items:center;justify-content:space-between;gap:8px}.hclean details summary{cursor:pointer;font-size:11.5px;margin:6px 0 2px;color:var(--mut)}
 /* ---- card v2: subtitle, Team-flow strip, gate chips, level pill, New project box ---- */
 .sub{font-size:12px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sub.red{color:var(--danger)}.sub.warn{color:var(--warnt)}
-.tflow{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:2px 5px;font-size:10.5px;line-height:16px;color:var(--mut)}.ts{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
-.td{width:6px;height:6px;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--mut);flex:none}.ts.done .td{background:var(--ok);border-color:var(--ok)}.ts.cur{color:var(--fg);font-weight:600}.ts.cur .td{background:var(--acc);border-color:var(--acc)}
 .tmeta{font-size:11px;color:var(--mut);margin-top:3px;overflow-wrap:anywhere}.warnt{color:var(--warnt)}
 .chip.wn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warnt)}button.chip.wn{border:0;font:inherit;font-size:11px;cursor:pointer}button.chip.wn:hover{background:color-mix(in srgb,var(--warn) 26%,transparent)}
 .chip.ctx.strong{font-weight:600;box-shadow:inset 0 0 0 1px var(--warn)}
@@ -951,7 +953,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 /* VS Code puts vscode-light / vscode-dark / vscode-high-contrast on <body>: the text tokens get the direction that reaches 4.5:1 on the card in each family (checked by tests/panel_v3_ui_test.js on the real default theme values) */
 body.vscode-light{--purplet:color-mix(in srgb,#8957e5 70%,#000);--warnt:color-mix(in srgb,var(--warn) 55%,#000);--okt:color-mix(in srgb,var(--ok) 45%,#000);--dangert:color-mix(in srgb,var(--danger) 65%,#000);--acct:color-mix(in srgb,var(--acc) 85%,#000);--mutt:color-mix(in srgb,var(--mut) 70%,#000)}
 body.vscode-dark,body.vscode-high-contrast:not(.vscode-high-contrast-light){--purplet:color-mix(in srgb,#8957e5 55%,#fff);--acct:color-mix(in srgb,var(--acc) 45%,#fff);--warnt:color-mix(in srgb,var(--warn) 50%,#fff);--okt:color-mix(in srgb,var(--ok) 60%,#fff);--dangert:color-mix(in srgb,var(--danger) 55%,#fff)}
-.mrow{flex-wrap:wrap}.btn.primary{color:var(--card)}.btn.quiet{color:var(--mutt)}.tflow{color:var(--mutt)}.card .ic.ok{color:var(--okt)}.card .ic.warn{color:var(--warnt)}.card .ic.muted{color:var(--mutt)}.card .ic.accent{color:var(--acct)}.btn.primary:disabled{color:var(--mutt)}
+.mrow{flex-wrap:wrap}.btn.primary{color:var(--card)}.btn.quiet{color:var(--mutt)}.card .ic.ok{color:var(--okt)}.card .ic.warn{color:var(--warnt)}.card .ic.muted{color:var(--mutt)}.card .ic.accent{color:var(--acct)}.btn.primary:disabled{color:var(--mutt)}
 .hbadge{color:var(--card)!important}.hbadge.hred{background:var(--dangert)!important}.hbadge.hamb{background:var(--warnt)!important}
 .card:focus-visible{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
 .top{flex-wrap:wrap;row-gap:4px}.top .name{flex:0 1 auto;min-width:0}.top .tag{flex:none;color:var(--mutt)}.card .sub,.card .foot,.tmeta{color:var(--mutt)}
@@ -1047,13 +1049,13 @@ body.vscode-high-contrast .rrow,body.vscode-high-contrast .chk,body.vscode-high-
 .rs{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;height:40px;padding:4px 0 0;border:0;border-radius:6px;background:transparent;color:var(--mutt);font:inherit;font-size:11px;line-height:14px;cursor:pointer}
 .rs:hover{background:color-mix(in srgb,var(--fg) 7%,transparent);border:0}.rs:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}.rs[aria-expanded="true"]{box-shadow:inset 0 -2px 0 var(--acc)}
 .dt{position:relative;z-index:1;box-sizing:border-box;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--mutt);background:var(--card);display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;line-height:1;color:var(--card);flex:none}
-.rw{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rw{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:clamp(9px,3.6cqw,11px)}
 .s-done .dt{background:var(--okt);border-color:var(--okt)}
 .s-cur .dt{background:var(--acct);border-color:var(--acct);box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--acct)}.s-cur .rw{color:var(--fg);font-weight:700}
 .s-wait .dt,.s-blk .dt{background:var(--warnt);border-color:var(--warnt)}.s-wait .rw,.s-blk .rw{color:var(--warnt);font-weight:600}
 .s-fail .dt{background:var(--dangert);border-color:var(--dangert)}.s-fail .rw{color:var(--dangert);font-weight:600}
 .s-skip .dt{border-style:dashed}
-@container rail (max-width:249px){.rail{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0}.rsi::after{display:none}.rs{flex-direction:row;justify-content:flex-start;height:28px;padding:0 2px;gap:4px}}
+@container rail (max-width:249px){.rail{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0}.rsi::after{display:none}.rs{flex-direction:row;justify-content:flex-start;height:28px;padding:0 1px;gap:3px}.rw{font-size:clamp(9px,4.1cqw,11px)}}
 .rdetail{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px;padding:5px 8px;border-radius:6px;background:color-mix(in srgb,var(--fg) 6%,var(--card));font-size:11.5px;color:var(--fg);cursor:default}.rdetail[hidden]{display:none}
 .nextl{font-size:11.5px;color:var(--mutt);margin-top:2px}
 .apline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;margin-top:6px;min-height:22px;font-size:11.5px}
@@ -1103,7 +1105,7 @@ ${cBanner(ps)}
 ${banner(data)}
 <section data-pane="projects" id="pane-projects" role="tabpanel" aria-labelledby="tab-projects">
 ${projectNotice(data)}
-${asideNotice(data)}
+${asideNotice(data)}${listingLine(data)}
 ${data.setup && !data.setup.error && sr ? `<div class="banner setupbanner" role="status"><div><b>${esc(t('setup.finish'))}</b><div class="isub">${esc(sr === 1 ? t('setup.finishSub1') : t('setup.finishSub', { n: sr }))}</div></div><div class="bgrid"><button class="btn primary" data-tab="setup">${esc(t('setup.finishBtn'))}</button></div></div>` : ''}
 ${data.host && data.host.kind === 'windows' ? '' : '<div class="ptools"><button class="btn primary" data-toggle="newbox" aria-expanded="false">+ New project</button><button class="btn" data-cmd="check" title="Update tools, skills and extensions; check every project">Check &amp; update</button></div>'}
 ${data.host && data.host.kind === 'windows' ? '' : newBox(data)}
@@ -1384,7 +1386,7 @@ document.addEventListener('click', e => {
   const dsb = e.target.closest('[data-describe]'); if (dsb) { e.stopPropagation(); if (dsb.disabled) return; const op = dsb.dataset.describe;
     if (dsb.dataset.sure && armedBtn !== dsb) { disarm(); armHealth(dsb); return; }
     disarm(true); const sh0 = dsb.closest('.sheet'); const rd = sh0 && sh0.querySelector('input[type="radio"]:checked');
-    vscode.postMessage(Object.assign({ type: 'describe', op, project: dsb.dataset.project || '' }, op === 'start' ? { mode: rd ? rd.value : 'short' } : {})); if (op === 'start' && sh0) sheetClose(sh0, true); return; }
+    vscode.postMessage(Object.assign({ type: 'describe', op, project: dsb.dataset.project || '' }, op === 'start' ? { mode: rd ? rd.value : (dsb.dataset.mode === 'long' ? 'long' : 'short') } : {})); if (op === 'start' && sh0) sheetClose(sh0, true); return; }
   const asd = e.target.closest('[data-aside]'); if (asd) { e.stopPropagation(); if (asd.disabled) return; closeMenu(false); vscode.postMessage({ type: 'aside', op: asd.dataset.aside, project: asd.dataset.project || '' }); return; }
   const ast = e.target.closest('[data-asidetoggle]'); if (ast) { e.stopPropagation(); asideList(ast.getAttribute('aria-expanded') !== 'true'); return; }
   const aso = e.target.closest('[data-asideopen]'); if (aso) { e.stopPropagation(); asideCard(aso.dataset.asideopen, aso.getAttribute('aria-expanded') !== 'true'); return; }
@@ -1400,6 +1402,7 @@ document.addEventListener('click', e => {
   const rv = e.target.closest('[data-rv]'); if (rv) { if (rv.dataset.rv === 'back') { delete S.rvFocus; S.scroll = 0; vscode.setState(S); } vscode.postMessage({ type: 'rview', op: rv.dataset.rv, id: rv.dataset.id || '' }); return; }
   const rf = e.target.closest('[data-rf]'); if (rf) { RF()[rf.dataset.rf] = rf.dataset.val; vscode.setState(S); rfApply(); return; }
   const su = e.target.closest('[data-setup]'); if (su) { if (su.disabled) return; const op = su.dataset.setup; vscode.postMessage(Object.assign({ type: 'setup', op, id: su.dataset.id || '' }, op === 'prefs' ? { prefs: qsRead() } : {})); if (op === 'recheck') { su.disabled = true; su.textContent = su.dataset.busy || '…'; } return; }
+  const ra = e.target.closest('[data-regadd]'); if (ra) { vscode.postMessage({ type: 'regadd', name: ra.dataset.regadd }); return; }
   const nt = e.target.closest('[data-toggle="newbox"]'); if (nt) { disarm(); const nb = $(document, '[data-newbox]'); nb.hidden = !nb.hidden; nt.setAttribute('aria-expanded', nb.hidden ? 'false' : 'true');
     if (!nb.hidden) { S.newOpen = true; $(nb, '[data-nf="name"]').focus(); } else { closeNew(nb); } vscode.setState(S); return; }
   const nf = e.target.closest('[data-nform]'); if (nf) { const nb = nf.closest('[data-newbox]');

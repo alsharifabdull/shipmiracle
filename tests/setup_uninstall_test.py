@@ -645,6 +645,35 @@ check("G10 uninstall dry run lists the stale row-21 step and does not crash", "r
 rc, out = uni(apply=True)
 check("G10 uninstall --apply handles the stale step by its action (reversed or skipped with a line), exit 0 or 1, run completes", rc in (0, 1) and "step %d " % sid in out, (rc, out[-500:]))
 
+# =============================================================== 11. guards off on purpose (marker): the uninstall says so first, does not claim guards-off's changes, and its last line is safe
+F.reset(); F.make_project("alpha"); init()
+rc, out = uni(apply=False)
+check("no marker: no guards-off text, the closing line is the plain one", "Guards are OFF" not in out and "The engine clone stays. To delete it yourself when you are done:  rm -rf %s" % F.WS in out and "FIRST" not in out, out[-400:])
+d = json.loads(SETTINGS.read_text())
+d.pop("hooks", None); d.pop("statusLine", None)                      # what guards-off does to the global settings
+SETTINGS.write_text(json.dumps(d, indent=2))
+MARKER = F.STATE / "v1" / "guards-off.json"
+MARKER.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["claude", "git"]}))
+snap_g = F.snapshot(*ALL)
+rc, out = uni(apply=False)
+lines = out.splitlines()
+check("marker, dry run: it says so FIRST (before the 'shipm uninstall:' header), names the date and both halves",
+      lines[0].startswith("Guards are OFF on purpose") and "2026-12-19" in lines[0] and "claude, git" in lines[0] and next(i for i, l in enumerate(lines) if l.startswith("shipm uninstall:")) > 1, lines[:4])
+check("marker, dry run: it does not claim the guards-off changes: 'not by shipm init' and the way back (guards-off on) are named",
+      "not by shipm init" in out and "does not claim, restore or change" in out and "ops/guards-off/guards-off on" in out, out[:600])
+sync_line = [l for l in lines if "settings_sync" in l][0]
+check("marker, dry run: the settings step is not 'no Shipmiracle entry is left'; it says guards-off removed the hooks", "removed by guards-off, not by init" in sync_line and "no Shipmiracle entry is left" not in out, sync_line)
+tail = out[out.index("Not touched on purpose"):]
+check("marker: the closing line says 'run ... guards-off on FIRST' BEFORE any rm -rf line, and says why", "ops/guards-off/guards-off on  FIRST" in tail and tail.index("FIRST") < tail.index("rm -rf") and "stops silently" in tail, tail)
+check("marker, dry run: nothing changed", F.diff(snap_g, F.snapshot(*ALL)) == [], F.diff(snap_g, F.snapshot(*ALL)))
+settings_before = SETTINGS.read_bytes()
+rc, out = uni(apply=True)
+check("marker, --apply: settings.json (guards-off's file) is not touched by the uninstall, the marker is not removed, the output starts with the notice",
+      SETTINGS.read_bytes() == settings_before and MARKER.is_file() and out.startswith("Guards are OFF on purpose") and "FIRST" in out, out[:300])
+MARKER.write_text("{broken")
+rc, out = uni(apply=False)
+check("a broken marker is ignored (fail closed): no guards-off text", "Guards are OFF" not in out and "FIRST" not in out, out[:300])
+
 shutil.rmtree(F.TMP, ignore_errors=True)
 print("\n%d checks" % n_checks)
 print("\nFAILED: %d" % fails if fails else "\nALL PASS")

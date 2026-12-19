@@ -16,7 +16,7 @@ PROJECT defaults to the git folder you are in (or CLAUDE_PROJECT_DIR). A project
 Line format (one line per item so git merges cleanly):  - [ ] F7 · 2026-10-19 · text #tag
 Evaluated items carry one more line:                      ↳ verdict: BUILD LATER · score 2.4 · reason
 Env for tests: SHIPMIRACLE_DEV SHIPMIRACLE_STATE SHIPMIRACLE_HOME SHIPMIRACLE_WS SHIPMIRACLE_TEST (no notifications)."""
-import json, os, pathlib, re, subprocess, sys, time
+import contextlib, errno, fcntl, json, os, pathlib, re, subprocess, sys, tempfile, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))     # the real location of this script, also when run through a symlink
 from shipmiracle import ShipmiracleError, projects as shipmiracle_projects  # noqa: E402
@@ -63,9 +63,67 @@ def jread(p, default=None):
         return default
 
 
-def jwrite(p, obj):
+class IdeaBusy(Exception):
+    """The lock stayed taken for the whole wait: nothing was written."""
+
+
+class IdeaLockError(IdeaBusy):
+    """The lock file could not be created (unwritable state folder): nothing was written. A kind of IdeaBusy, so callers that skip on busy skip on this too."""
+
+
+LOCK_WAIT = 10.0     # seconds a writer waits for another writer (the guard's nudge, panel buttons) before it gives up
+
+
+@contextlib.contextmanager
+def locked(key, wait=None):
+    """Exclusive lock around a read-modify-write (flock on STATE/locks/idea-<key>.lock: outside the projects, so no stray file in a repo).
+    Bounded wait: IdeaBusy after `wait` seconds, never a hang. The lock goes when the block ends or the process dies."""
+    d = STATE / "locks"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        fd = os.open(d / f"idea-{key}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:          # read-only or missing state folder: one clean line, nothing written (the nudge treats it like a busy lock)
+        raise IdeaLockError(f"cannot create the lock in {d}: {errno.errorcode.get(e.errno, 'OSError')}") from None
+    deadline = time.monotonic() + (LOCK_WAIT if wait is None else wait)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise IdeaBusy(f"another idea writer holds the lock for {key}: nothing was written, try again")
+                time.sleep(0.02)
+        yield
+    finally:
+        os.close(fd)            # closing releases the flock
+
+
+def atomic_write(p, text):
+    """Write `text` to p through a UNIQUE temp file in the same folder, then os.replace: a reader sees the old or the new file, two writers never share a temp name."""
     p = pathlib.Path(p); p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name("." + p.name + ".tmp"); tmp.write_text(json.dumps(obj)); tmp.replace(p)
+    for old in p.parent.glob("." + p.name + ".*.tmp"):          # a writer that died between mkstemp and replace left one: drop it after an hour
+        try:
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink()
+        except OSError:
+            pass
+    try:
+        mode = p.stat().st_mode & 0o777
+    except OSError:
+        mode = 0o644          # mkstemp makes 0600: a new file gets the usual readable mode
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix="." + p.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(text); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, p)
+    except BaseException:
+        pathlib.Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def jwrite(p, obj):
+    atomic_write(p, json.dumps(obj))
 
 
 def held():
@@ -141,7 +199,7 @@ class Ideas:
 
     def save(self, message):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(".FEATURE-IDEAS.md.tmp"); tmp.write_text(self.render()); tmp.replace(self.path)
+        atomic_write(self.path, self.render())
         if (self.dir / ".git").exists():                   # commit only this file: whatever the chat is half-way through stays untouched
             git(self.dir, "add", "docs/FEATURE-IDEAS.md")
             rc, out = git(self.dir, "commit", "-q", "-m", f"ideas: {message}", "--", "docs/FEATURE-IDEAS.md")
@@ -166,7 +224,14 @@ def project_exists(name):
 
 
 def project_names():
-    return shipmiracle_projects.names(dev=DEV)
+    """The listed projects, plus the Ideas inbox (`ideas`) when it exists: it is a registry helper (never a card), but its own ideas are still read."""
+    names = list(shipmiracle_projects.names(dev=DEV))
+    try:
+        if "ideas" not in names and shipmiracle_projects.get("ideas", dev=DEV) is not None:
+            names.append("ideas")
+    except ShipmiracleError:
+        pass
+    return names
 
 
 def writable(name):
@@ -183,9 +248,10 @@ def cmd_add(name, a):
     text = " ".join(x for x in a if not x.startswith("#")).strip()
     if not text:
         sys.exit('usage: idea add "idea text" [#tag ...]')
-    b = Ideas(name); bid = b.next_id()
-    b.items.append({"mark": " ", "id": bid, "date": today(), "text": (text + " " + " ".join(tags)).strip(), "section": "Open", "extra": []})
-    b.save(f"add {bid}")
+    with locked(name):          # read, number, write and commit as one step: two adds at once get two ids and both stay
+        b = Ideas(name); bid = b.next_id()
+        b.items.append({"mark": " ", "id": bid, "date": today(), "text": (text + " " + " ".join(tags)).strip(), "section": "Open", "extra": []})
+        b.save(f"add {bid}")
     print(f"{name}: added {bid}")
 
 
@@ -206,19 +272,23 @@ def cmd_list(name, a):
 
 def cmd_close(name, a, mark, word):
     writable(name)
-    b = Ideas(name); i = b.find(a[0])
-    i["mark"], i["section"] = mark, "Done / Dropped"
-    i["text"] = re.sub(r" · (done|dropped) \d{4}-\d{2}-\d{2}$", "", i["text"]) + f" · {word} {today()}"
-    b.save(f"{word} {i['id']}"); print(f"{name}: {i['id']} {word}")
+    with locked(name):
+        b = Ideas(name); i = b.find(a[0])
+        i["mark"], i["section"] = mark, "Done / Dropped"
+        i["text"] = re.sub(r" · (done|dropped) \d{4}-\d{2}-\d{2}$", "", i["text"]) + f" · {word} {today()}"
+        b.save(f"{word} {i['id']}")
+    print(f"{name}: {i['id']} {word}")
 
 
 def cmd_verdict(name, a):
     writable(name)
     if len(a) < 2:
         sys.exit('usage: idea verdict F3 "BUILD LATER · score 2.4 · reason"')
-    b = Ideas(name); i = b.find(a[0])
-    i["section"], i["extra"] = "Evaluated", [f"  ↳ verdict: {' '.join(a[1:]).strip()}"]
-    b.save(f"verdict {i['id']}"); print(f"{name}: {i['id']} evaluated")
+    with locked(name):
+        b = Ideas(name); i = b.find(a[0])
+        i["section"], i["extra"] = "Evaluated", [f"  ↳ verdict: {' '.join(a[1:]).strip()}"]
+        b.save(f"verdict {i['id']}")
+    print(f"{name}: {i['id']} evaluated")
 
 
 def cmd_move(name, a):
@@ -229,12 +299,15 @@ def cmd_move(name, a):
     if to == name:
         sys.exit("that idea is already in " + name)
     writable(name); writable(to)
-    src, dst = Ideas(name), Ideas(to)
-    i = src.find(a[0]); new_id = dst.next_id()
-    dst.items.append({"mark": i["mark"], "id": new_id, "date": i["date"], "section": i["section"], "extra": i["extra"],
-                      "text": i["text"] if "(moved from" in i["text"] else f"{i['text']} (moved from {name} {i['id']})"})
-    src.items.remove(i)
-    src.save(f"move {i['id']} to {to}"); dst.save(f"{new_id} moved in from {name}")
+    with contextlib.ExitStack() as st:
+        for k in sorted({name, to}):          # always in the same order, so two moves in opposite directions cannot wait on each other
+            st.enter_context(locked(k))
+        src, dst = Ideas(name), Ideas(to)
+        i = src.find(a[0]); new_id = dst.next_id()
+        dst.items.append({"mark": i["mark"], "id": new_id, "date": i["date"], "section": i["section"], "extra": i["extra"],
+                          "text": i["text"] if "(moved from" in i["text"] else f"{i['text']} (moved from {name} {i['id']})"})
+        src.items.remove(i)
+        src.save(f"move {i['id']} to {to}"); dst.save(f"{new_id} moved in from {name}")
     print(f"{name} {i['id']} -> {to} {new_id}")
 
 
@@ -248,11 +321,12 @@ def cmd_copy(name, a):
     writable(to)
     if not project_exists(name):
         sys.exit(f"no project {name} in {DEV}")
-    src, dst = Ideas(name), Ideas(to)
-    i = src.find(a[0]); new_id = dst.next_id()
-    dst.items.append({"mark": " ", "id": new_id, "date": today(), "section": "Open", "extra": [],
-                      "text": i["text"] if "(copied from" in i["text"] else f"{i['text']} (copied from {name} {i['id']})"})
-    dst.save(f"{new_id} copied in from {name}")
+    src = Ideas(name); i = src.find(a[0])
+    with locked(to):
+        dst = Ideas(to); new_id = dst.next_id()
+        dst.items.append({"mark": " ", "id": new_id, "date": today(), "section": "Open", "extra": [],
+                          "text": i["text"] if "(copied from" in i["text"] else f"{i['text']} (copied from {name} {i['id']})"})
+        dst.save(f"{new_id} copied in from {name}")
     print(f"{name} {i['id']} -> {to} {new_id} (copy)")
 
 
@@ -356,14 +430,24 @@ def cmd_nudge(a, out=print):
             cands.append({"name": n, "count": count})
     if not cands:
         return out("nothing to ask about")
+    if dry:
+        return out("ask: " + ", ".join(f"{c['name']} {c['count']}" for c in cands))
+    try:
+        with locked("prefs"):          # decide again under the lock: a panel button (snooze, never) or another nudge may have written prefs while the scan above ran
+            prefs = jread(STATE / "idea-prefs.json", {}) or {}
+            if now - prefs.get("last_ask", 0) < cfg["ask_cooldown_hours"] * 3600:
+                return out("already asked within the last day")
+            cands = [c for c in cands if c["name"] not in prefs.get("never", []) and prefs.get("snooze", {}).get(c["name"], 0) <= now]
+            if not cands:
+                return out("nothing to ask about")
+            prefs["last_ask"] = now
+            prefs.setdefault("asked", {}).update({c["name"]: {"ts": now, "count": c["count"]} for c in cands})
+            jwrite(STATE / "idea-prefs.json", prefs)
+            jwrite(STATE / "idea-ask.json", {"ts": int(now), "expires": int(now + 86400), "projects": cands})
+    except IdeaBusy:          # a panel button holds the lock: not a failure (the guard job must not count it), the next run asks again
+        return out("idea files busy: skipped, the next run tries again")
     msg = ", ".join(f"{c['name']} {c['count']}" for c in cands)
     out(f"ask: {msg}")
-    if dry:
-        return
-    prefs["last_ask"] = now
-    prefs.setdefault("asked", {}).update({c["name"]: {"ts": now, "count": c["count"]} for c in cands})
-    jwrite(STATE / "idea-prefs.json", prefs)
-    jwrite(STATE / "idea-ask.json", {"ts": int(now), "expires": int(now + 86400), "projects": cands})
     try:      # off by default (prefs.notify = system, or the old config/notifications.json switch); the panel banner is the ask. A test run only reaches a recorder (SHIPMIRACLE_OSASCRIPT under SHIPMIRACLE_TEST=1). Never crashes when the OS has no notifier.
         from shipmiracle import platform as shipmiracle_platform
         shipmiracle_platform.notify("Shipmiracle", f"Idle projects with ideas: {msg}. Open the Shipmiracle panel to review.", ws=WS)
@@ -377,27 +461,35 @@ def nudge(argv=None, out=lambda *_a: None):
 
 
 def cmd_answer(op, a):
-    prefs = jread(STATE / "idea-prefs.json", {}) or {}
-    ask = jread(STATE / "idea-ask.json", {}) or {}
-    if op == "dismiss":
-        for c in ask.get("projects", []):
-            prefs.setdefault("snooze", {})[c["name"]] = time.time() + config()["reask_days"] * 86400
-    elif op == "snooze" and a:
-        prefs.setdefault("snooze", {})[a[0]] = time.time() + config()["reask_days"] * 86400
-    elif op == "never" and a:
-        prefs.setdefault("never", [])
-        if a[0] not in prefs["never"]:
-            prefs["never"].append(a[0])
-    else:
+    if op not in ("dismiss", "snooze", "never") or (op != "dismiss" and not a):
         sys.exit(f"usage: idea {op} PROJECT")
-    jwrite(STATE / "idea-prefs.json", prefs)
-    if op == "dismiss" or (ask and a and a[0] in [c["name"] for c in ask.get("projects", [])]):
-        left = [c for c in ask.get("projects", []) if op != "dismiss" and (not a or c["name"] != a[0])]
-        (STATE / "idea-ask.json").unlink(missing_ok=True) if not left else jwrite(STATE / "idea-ask.json", {**ask, "projects": left})
+    with locked("prefs"):          # read-modify-write of idea-prefs.json / idea-ask.json, one writer at a time
+        prefs = jread(STATE / "idea-prefs.json", {}) or {}
+        ask = jread(STATE / "idea-ask.json", {}) or {}
+        if op == "dismiss":
+            for c in ask.get("projects", []):
+                prefs.setdefault("snooze", {})[c["name"]] = time.time() + config()["reask_days"] * 86400
+        elif op == "snooze":
+            prefs.setdefault("snooze", {})[a[0]] = time.time() + config()["reask_days"] * 86400
+        elif op == "never":
+            prefs.setdefault("never", [])
+            if a[0] not in prefs["never"]:
+                prefs["never"].append(a[0])
+        jwrite(STATE / "idea-prefs.json", prefs)
+        if op == "dismiss" or (ask and a and a[0] in [c["name"] for c in ask.get("projects", [])]):
+            left = [c for c in ask.get("projects", []) if op != "dismiss" and (not a or c["name"] != a[0])]
+            (STATE / "idea-ask.json").unlink(missing_ok=True) if not left else jwrite(STATE / "idea-ask.json", {**ask, "projects": left})
     print("ok")
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except IdeaBusy as e:
+        sys.exit(f"idea: {e}")
+
+
+def _main(argv=None):
     a = sys.argv[1:] if argv is None else list(argv)
     if not a or a[0] in ("-h", "--help", "help"):
         return print(__doc__)

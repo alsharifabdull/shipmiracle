@@ -42,6 +42,8 @@ MAX_WORK = 12 * 3600  # one unbroken stretch longer than this is released (stuck
 PCT_WRAP, PCT_CUT = 25, 15
 DRY = False
 PMSET = "/usr/bin/pmset"
+PMSET_CLEANUP_TIMEOUT = 5    # while stopping: launchd gives SIGTERM about 20 s and cleanup makes two calls at most
+PMSET_TIMEOUT = 15   # seconds for a pmset call that changes a setting (reads go through sh(), 8 s)
 
 
 def sh(cmd, timeout=8):
@@ -478,8 +480,22 @@ class Guard:
     def sudo_pmset(self, *args):
         if DRY or FAKE:
             return True
-        r = subprocess.run(["/usr/bin/sudo", "-n", PMSET, *args], capture_output=True, text=True)
+        limit = PMSET_CLEANUP_TIMEOUT if self.cleaning else PMSET_TIMEOUT
+        self.pmset_err = None
+        try:
+            r = subprocess.run(["/usr/bin/sudo", "-n", PMSET, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit)   # no pipes: a hung pmset child could hold them open past the kill
+        except subprocess.TimeoutExpired:        # a hung pmset must not stall the loop: report "not applied", a later tick tries again
+            self.pmset_err = "timeout"
+            evlog(f"pmset {' '.join(args)} timed out after {limit}s: not applied")
+            return False
+        except OSError as e:
+            self.pmset_err = "start"
+            evlog(f"pmset {' '.join(args)} could not run: {e!r}")
+            return False
         return r.returncode == 0
+
+    pmset_err = None        # why the last sudo_pmset call failed: "timeout", "start", or None (it ran and refused: no admin step)
+    cleaning = False        # True while stopping: shorter pmset timeouts, so SIGTERM handling stays well under launchd's 20 s
 
     def awake(self, on, actual=None):
         if actual is not None and not (DRY or FAKE):
@@ -498,7 +514,10 @@ class Guard:
             if self.sudo_pmset("-a", "disablesleep", "1"):
                 self.disabled = True
                 self.act("disablesleep 1")
-            elif not getattr(self, "warned_admin", False):
+            elif self.pmset_err and not getattr(self, "warned_pmset", False):
+                self.warned_pmset = True
+                self.act(f"pmset disablesleep 1 {'timed out' if self.pmset_err == 'timeout' else 'could not run'}: lid-closed sleep not prevented (retried on the next tick)")
+            elif not self.pmset_err and not getattr(self, "warned_admin", False):
                 self.warned_admin = True
                 self.act("admin step missing: lid-closed sleep not prevented (run: shipm-guard admin-setup)")
         if not on and self.disabled:
@@ -518,8 +537,12 @@ class Guard:
             self.lpm_set = False
 
     def cleanup(self):
-        self.awake(False)
-        self.lowpower(False, False)
+        self.cleaning = True
+        try:
+            self.awake(False)
+            self.lowpower(False, False)
+        finally:
+            self.cleaning = False
 
     # ---------- decision ----------
     def step(self):
@@ -667,6 +690,69 @@ class Guard:
             pass
 
 
+CP_SECRET_NAME = re.compile(r"(^|/)(\.env[^/]*|id_[^/]*|[^/]*\.(pem|key|p12|pfx|p8|jks|keystore|mobileprovision)|\.netrc|\.npmrc|\.pypirc|service-account[^/]*\.json|[^/]*(credentials|secret|token)[^/]*)$", re.I)
+# Text that looks like a credential (same family as the hook's SECRET_RE, kept local so the guard imports no hook code). It is searched in the WHOLE
+# new version of every changed file (bytes read as latin-1, so binary files are covered), not in a diff: a diff hides a key rotation and obeys diff.external.
+CP_SECRET_BODY = re.compile(r"""(
+    \bsk-[A-Za-z0-9_-]{20,} | [sr]k_live_[A-Za-z0-9]{16,} | AKIA[0-9A-Z]{16} | ASIA[0-9A-Z]{16} | gh[pousr]_[A-Za-z0-9]{30,} | github_pat_[A-Za-z0-9_]{20,}
+  | xox[baprs]-[A-Za-z0-9-]{10,} | AIza[\w-]{35} | eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.
+  | -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY
+  | \w+://[^/\s:@]+:[^@\s/]{6,}@
+  | aws[_-]?secret[_-]?access[_-]?key["']?\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}
+  | (?:api[_-]?key|secret|token|password|passwd)["']?\s*[:=]\s*["'][^"']{8,}
+  | \b\w*(?:key|secret|token|password|passwd)["']?\s*[:=]\s*[A-Za-z0-9_+/=-]{12,}(?![\w.(\[])
+)""", re.X | re.I)
+CP_BLOB_CAP = 5_000_000      # bigger files are left out of the checkpoint (as before), so they are not scanned either
+
+
+def _git_env(extra=None):
+    """The environment for the checkpoint's git calls: no external diff or diff options from the caller's shell."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS")}
+    env.update(extra or {})
+    return env
+
+
+def _checkpoint_secret(path, env):
+    """Why the staged checkpoint (the temp index in env, against HEAD) must not be committed, or "" when it looks clean. Checks the names of
+    every added/changed file (a modified .env.example blocks too: fail closed), then the whole staged blob of each of them for credential text.
+    Any git failure blocks as well."""
+    def run(*a, stdin=None):
+        return subprocess.run(["git", "-C", path, *a], capture_output=True, env=env, timeout=60, input=stdin)
+    r = run("diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=ACMRT", "HEAD")
+    if r.returncode != 0:
+        return "git diff failed"
+    names = [f.decode("utf-8", "surrogateescape") for f in r.stdout.split(b"\0") if f]
+    for f in names:
+        if CP_SECRET_NAME.search(f):
+            return f"secret-like file name staged ({f.rsplit('/', 1)[-1]})"
+    if names:        # git-lfs: the blob is only a pointer and the clean/smudge filter may run programs: not our business at low battery
+        r = run("check-attr", "-z", "--stdin", "filter", stdin=b"\0".join(f.encode("utf-8", "surrogateescape") for f in names) + b"\0")
+        if r.returncode != 0:
+            return "git check-attr failed"
+        parts = r.stdout.split(b"\0")
+        for i in range(0, len(parts) - 2, 3):
+            if parts[i + 2] == b"lfs":
+                return f"git-lfs file changed ({parts[i].decode('utf-8', 'replace').rsplit('/', 1)[-1]})"
+    r = run("ls-files", "-s", "-z")
+    if r.returncode != 0:
+        return "git ls-files failed"
+    staged = {}
+    for rec in r.stdout.split(b"\0"):
+        if rec and b"\t" in rec:
+            meta, name = rec.split(b"\t", 1)
+            staged[name.decode("utf-8", "surrogateescape")] = meta.split()
+    for f in names:
+        meta = staged.get(f)
+        if not meta or meta[0] == b"160000":          # no longer staged (left out as too big) or a submodule: no blob to read
+            continue
+        r = run("cat-file", "blob", meta[1].decode())
+        if r.returncode != 0:
+            return "git cat-file failed"
+        if CP_SECRET_BODY.search(r.stdout.decode("latin-1")):
+            return "secret-like text in a changed file"
+    return ""
+
+
 def checkpoint(s):
     """Write docs/CHECKPOINT.md and push the uncommitted work to wip/battery-<date> using plumbing: the working tree, HEAD and
     the current branch are never touched, nothing goes to main."""
@@ -679,8 +765,13 @@ def checkpoint(s):
         path = st.get("path") if isinstance(st, dict) else None
         if not path or not pathlib.Path(path, ".git").exists() or now - st.get("ts", 0) > 4 * 3600:
             continue
+        idx = None
         try:
-            g = lambda *a, env=None: subprocess.run(["git", "-C", path, *a], capture_output=True, text=True, env=env, timeout=60)
+            g = lambda *a, env=None: subprocess.run(["git", "-C", path, *a], capture_output=True, text=True, env=env or _git_env(), timeout=60)
+            docs, cpf = pathlib.Path(path, "docs"), pathlib.Path(path, "docs/CHECKPOINT.md")
+            if docs.is_symlink() or cpf.is_symlink():          # never write through a link: it could point anywhere
+                evlog(f"checkpoint skipped for {st.get('project')}: docs/ or docs/CHECKPOINT.md is a symlink")
+                continue
             sess = ""
             enc = path.replace("/", "-").replace(".", "-")
             cands = sorted((HOME / ".claude/projects" / enc).glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
@@ -690,29 +781,38 @@ def checkpoint(s):
                     f"(battery {s['battery_pct']}%, unplugged). Work was running in VS Code; the Mac is about to sleep.\n\n"
                     f"- Claude state: {st.get('state')} {st.get('message', '')}\n- Last Claude session: {sess or 'unknown'} "
                     f"(resume: `claude --resume {sess}` or `claude --continue`)\n- Read docs/STATUS.md first; it is the handoff.\n\n"
-                    f"## git status\n```\n{g('status', '--short').stdout.strip()[:3000]}\n```\n")
-            pathlib.Path(path, "docs").mkdir(exist_ok=True)
-            pathlib.Path(path, "docs/CHECKPOINT.md").write_text(body)
+                    f"- Untracked (new) files are NOT included in this checkpoint: only changes to files git already tracks are saved.\n\n"
+                    f"## git status (tracked files only; untracked files are not part of the checkpoint)\n```\n"
+                    f"{g('status', '--short', '--untracked-files=no').stdout.strip()[:3000]}\n```\n")
+            docs.mkdir(exist_ok=True)
+            cpf.write_text(body)
             idx = pathlib.Path(path, ".git", f"shipmiracle-index-{os.getpid()}")
-            env = dict(os.environ, GIT_INDEX_FILE=str(idx))
+            env = _git_env({"GIT_INDEX_FILE": str(idx)})
             g("read-tree", "HEAD", env=env)
-            g("add", "-A", env=env)
-            for f in g("ls-files", "-z", env=env).stdout.split("\0"):
-                if not f:
-                    continue
-                full = pathlib.Path(path, f)
-                if re.search(r"(^|/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx)|id_rsa[^/]*)$", f) or (full.exists() and full.stat().st_size > 5_000_000):
+            # fail closed (0.1.4): only changes to files git already tracks, plus the checkpoint file itself. Untracked files are never staged
+            # (a stray .env or key can not travel); anything secret-like among the staged changes means no checkpoint at all, with the reason logged.
+            g("add", "-u", env=env)
+            g("add", "-f", "--", "docs/CHECKPOINT.md", env=env)
+            for f in g("ls-files", "-z", env=env).stdout.split("\0"):          # too big: left out (and so not scanned)
+                if f and pathlib.Path(path, f).exists() and pathlib.Path(path, f).stat().st_size > CP_BLOB_CAP:
                     g("rm", "--cached", "-q", "--ignore-unmatch", "--", f, env=env)
+            why = _checkpoint_secret(path, env)
+            if why:
+                evlog(f"checkpoint skipped for {st.get('project')}: {why}")
+                continue
             tree = g("write-tree", env=env).stdout.strip()
-            idx.unlink(missing_ok=True)
             head = g("rev-parse", "HEAD").stdout.strip()
             commit = g("commit-tree", tree, "-p", head, "-m", f"battery checkpoint {day} (automatic, shipm-guard)").stdout.strip()
             if commit:
                 br = f"wip/battery-{day}"
                 g("update-ref", f"refs/heads/{br}", commit)
                 g("push", "-q", "origin", f"refs/heads/{br}")
-        except Exception:
+        except Exception as e:          # the type only: a message could carry a value
+            evlog(f"checkpoint failed for {st.get('project')}: {type(e).__name__}")
             continue
+        finally:
+            if idx is not None:
+                idx.unlink(missing_ok=True)
 
 
 # ---------- commands ----------

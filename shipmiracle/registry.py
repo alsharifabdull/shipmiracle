@@ -31,7 +31,7 @@ def path() -> Path:
 # ---- team fields (Phase 3b): team on|off, standard auto|manual, test_paths, agents {name: {sha256, role, ts}} ----
 TEAM_VALUES = ("on", "off")
 STANDARD_VALUES = ("auto", "manual")
-ROLES = ("project", "workspace", "public-engine")     # P8: who may push where (shipm push-check); absent = project
+ROLES = ("project", "helper", "workspace", "public-engine")     # P8: who may push where (shipm push-check); absent = project. helper: a folder the owner keeps beside the projects (staging, backups, a sandbox) that is never listed as a project
 VISIBILITIES = ("private", "public")
 SETTABLE = ("team", "standard", "test_paths", "playbook", "role", "expected_remote", "expected_visibility")
 _AGENT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -94,9 +94,9 @@ def _validate(key, value):
             raise UsageError("playbook: expected a snapshot {sha256, type, autopilot, overrides}; use `shipm playbook set`")
         return json.loads(json.dumps(value))
     if key == "role":
-        if value in ("project", "workspace"):
+        if value in ("project", "helper", "workspace"):
             return value
-        raise UsageError("role: expected project or workspace (the public-engine entry is made by `shipm registry add-remote`)")
+        raise UsageError("role: expected project, helper or workspace (the public-engine entry is made by `shipm registry add-remote`)")
     if key == "expected_remote":
         r = remote_arg(value)
         if r is None:
@@ -154,7 +154,7 @@ def autopilot_of(entry):
 
 # ---- P8 T5: role / expected remote (read by `shipm push-check` and `shipm release export --push`) ----
 def role_of(entry) -> str:
-    """'project' (default), 'workspace' or 'public-engine'. An absent or odd value is 'project'."""
+    """'project' (default), 'helper', 'workspace' or 'public-engine'. An absent or odd value is 'project'."""
     r = entry.get("role") if isinstance(entry, dict) else None
     return r if r in ROLES else "project"
 
@@ -311,10 +311,16 @@ def forget(project_id: str) -> bool:
     return _mutate("registry forget", fn)
 
 
-def sync(project_list=None, dev=None) -> dict:
+def sync(project_list=None, dev=None, role=None) -> dict:
     """Owner-only: add the projects that are not in the registry and fill the team fields that are missing in existing entries
-    (a stored value is never changed). Returns {"added": [ids], "filled": [ids]}."""
+    (a stored value is never changed). Returns {"added": [ids], "filled": [ids]}. role (project|helper|workspace) is written into the entries this call ADDS
+    (an existing entry keeps its role). Without a list it adds every real repo folder (the candidates); `shipm init` and the CLI name the folders instead."""
+    if role is not None:
+        _validate("role", role)
     prop = propose(project_list, dev)
+    if role is not None:
+        for e in prop["projects"].values():
+            e["role"] = role
 
     def fn(cur):
         added, filled = [], []
@@ -330,6 +336,29 @@ def sync(project_list=None, dev=None) -> dict:
                 filled.append(i)
         return {"added": added, "filled": filled}, bool(added or filled)
     return _mutate("registry sync", fn)
+
+
+def register(p, role: str = "project") -> str:
+    """Owner-only: make the folder `p` (a Project from projects.candidates) have role `role`: an entry that is missing is created, an existing one
+    gets the role. Refuses a worktree folder and a folder that is not a real repo. Returns "added", "changed" or "same"."""
+    _validate("role", role)
+    kind, why = projects.inspect_repo(os.path.dirname(p.path), p.name)
+    if kind == "worktree":
+        raise UsageError("%s is a worktree of %s: it is part of that project, not a project of its own" % (p.name, why))
+    if kind != "repo":
+        raise UsageError("%s is not a real git repo (%s)" % (p.name, why))
+
+    def fn(cur):
+        e = cur["projects"].get(p.id)
+        if e is None:
+            e = cur["projects"][p.id] = _entry_for(p)
+            e["role"] = role
+            return "added", True
+        if e.get("role") == role or (role == "project" and "role" not in e):
+            return "same", False
+        e["role"] = role
+        return "changed", True
+    return _mutate("registry set", fn)
 
 
 def _empty() -> dict:
@@ -431,6 +460,7 @@ def _entry_for(p) -> dict:
         "protected": False,
         "special": None,
         "exceptions": [],
+        "role": "project",
     }
     e.update(default_team_fields())
     return e
@@ -481,7 +511,7 @@ def seed_plan(seed: dict, reg=None, dev=None) -> List[dict]:
                 _seed_value(k, v)
     reg = load() if reg is None else reg
     out = []
-    for p in projects.list_projects(dev, include_engine=True):
+    for p in projects.candidates(dev):
         if p.name not in seed:
             continue
         ent = reg["projects"].get(p.id)
@@ -498,7 +528,7 @@ def apply_seed(seed: dict, dev=None) -> List[str]:
     seeded field that still holds its default (SEED_FIELDS); a field the owner changed is never overwritten. Unknown fields and names not
     found are ignored. Returns the ids changed. Idempotent."""
     seed_plan(seed, _empty(), dev)                       # validates the seed (UsageError) before the lock is taken
-    plist = {p.id: p for p in projects.list_projects(dev, include_engine=True)}
+    plist = {p.id: p for p in projects.candidates(dev)}
 
     def fn(cur):
         plan = seed_plan(seed, cur, dev)
@@ -512,8 +542,8 @@ def apply_seed(seed: dict, dev=None) -> List[str]:
 
 
 def propose(project_list=None, dev=None) -> dict:
-    """{"v":1,"projects":{id: entry}} for the given projects (default: all). Reads git; writes nothing."""
-    plist = projects.list_projects(dev, include_engine=True) if project_list is None else list(project_list)
+    """{"v":1,"projects":{id: entry}} for the given projects (default: every real repo folder, no worktree folders, no junk `.git`). Reads git; writes nothing."""
+    plist = projects.candidates(dev) if project_list is None else list(project_list)
     return {"v": 1, "projects": {p.id: _entry_for(p) for p in plist}}
 
 

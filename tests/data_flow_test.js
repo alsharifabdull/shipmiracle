@@ -17,7 +17,7 @@ const FILES = { 'solution-architect': ['opus', 'plan'], 'frontend-engineer': ['s
 
 function reset(level) {
   fs.rmSync(STATE, { recursive: true, force: true }); fs.rmSync(DEV, { recursive: true, force: true });
-  fs.mkdirSync(path.join(WS, 'bin'), { recursive: true }); fs.mkdirSync(path.join(WS, 'config'), { recursive: true }); fs.mkdirSync(path.join(DEV, NAME, '.git'), { recursive: true }); fs.mkdirSync(STATE, { recursive: true });
+  fs.mkdirSync(path.join(WS, 'bin'), { recursive: true }); fs.mkdirSync(path.join(WS, 'config'), { recursive: true }); fs.mkdirSync(path.join(DEV, NAME, '.git'), { recursive: true }); fs.writeFileSync(path.join(DEV, NAME, '.git', 'HEAD'), 'ref: refs/heads/main\n'); fs.mkdirSync(STATE, { recursive: true });
   fs.copyFileSync(path.join(__dirname, '../bin/shipm'), path.join(WS, 'bin/shipm')); fs.chmodSync(path.join(WS, 'bin/shipm'), 0o755);   // the panel runs `bin/shipm agents check --project`
   fs.copyFileSync(path.join(__dirname, '../bin/agent-check'), path.join(WS, 'bin/agent-check')); fs.chmodSync(path.join(WS, 'bin/agent-check'), 0o755);
   fs.cpSync(path.join(__dirname, '../shipmiracle'), path.join(WS, 'shipmiracle'), { recursive: true });   // agent-check is a shim over shipmiracle/agents.py
@@ -295,11 +295,11 @@ const STEPS = ['scope', 'plan', 'ok', 'build', 'qa', 'review'];
   r = await run({ extra: t => put(path.join(STATE, 'flow.sid1.json'), { project: NAME, ts: t - 60 }) }); check('P1: activity 1 min ago blocks, says idle in 2 min', r.p.levelSwitch.ok === false && /had chat activity 1 min ago; idle in 2 min\./.test(r.p.levelSwitch.why + '.'), r.p.levelSwitch.why);
   r = await run({ extra: t => put(path.join(STATE, 'flow.sid1.json'), { project: NAME, ts: t - 170 }) }); check('P1: activity 170 s ago says idle in 1 min', r.p.levelSwitch.ok === false && /idle in 1 min/.test(r.p.levelSwitch.why), r.p.levelSwitch.why);
   r = await run({ extra: t => put(path.join(STATE, 'flow.sid1.json'), { project: NAME, ts: t - 240 }) }); check('P1: activity 4 min ago does not block', r.p.levelSwitch.ok === true && r.d.levelSwitch.ok === true, r.p.levelSwitch.why);
-  r = await run({ state: 'idle', extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); put(path.join(STATE, 'zzf-other.json'), { state: 'working', ts: t, message: '' }); } });
+  r = await run({ state: 'idle', extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); fs.writeFileSync(path.join(DEV, 'zzf-other', '.git', 'HEAD'), 'ref: refs/heads/main\n'); put(path.join(STATE, 'zzf-other.json'), { state: 'working', ts: t, message: '' }); } });
   { const o = r.d.projects.find(p => p.name === 'zzf-other'); check('P1: project X idle while Y working -> X ok, Y blocked with its own name', !!o && r.p.levelSwitch.ok === true && o.levelSwitch.ok === false && o.levelSwitch.why.includes('zzf-other') && /working/.test(o.levelSwitch.why), JSON.stringify([r.p.levelSwitch, o && o.levelSwitch])); }
-  r = await run({ state: 'working', extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); put(path.join(STATE, 'zzf-other.json'), { state: 'idle', ts: t, message: '' }); } });
+  r = await run({ state: 'working', extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); fs.writeFileSync(path.join(DEV, 'zzf-other', '.git', 'HEAD'), 'ref: refs/heads/main\n'); put(path.join(STATE, 'zzf-other.json'), { state: 'idle', ts: t, message: '' }); } });
   { const o = r.d.projects.find(p => p.name === 'zzf-other'); check('P1: X working -> X blocked with reason, idle Y ok', r.p.levelSwitch.ok === false && /working/.test(r.p.levelSwitch.why) && !!o && o.levelSwitch.ok === true, JSON.stringify([r.p.levelSwitch, o && o.levelSwitch])); }
-  r = await run({ extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); put(path.join(STATE, 'flow.o1.json'), { project: 'zzf-other', ts: t - 30 }); } });
+  r = await run({ extra: t => { fs.mkdirSync(path.join(DEV, 'zzf-other', '.git'), { recursive: true }); fs.writeFileSync(path.join(DEV, 'zzf-other', '.git', 'HEAD'), 'ref: refs/heads/main\n'); put(path.join(STATE, 'flow.o1.json'), { project: 'zzf-other', ts: t - 30 }); } });
   { const o = r.d.projects.find(p => p.name === 'zzf-other'); check('P1: recent chat in Y does not block X', r.p.levelSwitch.ok === true && !!o && o.levelSwitch.ok === false && /activity/.test(o.levelSwitch.why)); }
   r = await run({ extra: t => put(path.join(STATE, 'flow.old1.json'), { project: NAME, ts: t - 3 * 3600, integrity_logged: 'x' }) }); check('M4: integrity_logged in any flow file blocks the switch', r.d.levelSwitch.ok === false && /gate file/.test(r.d.levelSwitch.why));
   r = await run({ extra: t => put(path.join(STATE, 'flow.old1.json'), { project: NAME, ts: t - 3 * 3600, built_by: 'x' }) }); check('M4: an old quiet flow file does not block', r.d.levelSwitch.ok === true);
@@ -322,7 +322,7 @@ const STEPS = ['scope', 'plan', 'ok', 'build', 'qa', 'review'];
   // ---- m1: name-keyed tables survive project names like __proto__ and constructor ----
   r = await run({ state: 'idle', flow: { built_by: 'frontend-engineer', build_ts: T - 5 }, events: [{ ts: T, event: 'gate_tamper' }],
     extra: t => {
-      fs.mkdirSync(path.join(DEV, 'constructor', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(DEV, 'constructor', '.git'), { recursive: true }); fs.writeFileSync(path.join(DEV, 'constructor', '.git', 'HEAD'), 'ref: refs/heads/main\n');
       put(path.join(STATE, 'flow.p1.json'), { project: '__proto__', ts: t - 20, built_by: 'x' }); put(path.join(STATE, 'flow.p2.json'), { project: 'constructor', ts: t - 10, built_by: 'ctor-builder', bypass: true });
       put(path.join(STATE, 'flow.p3.json'), { project: 'toString', ts: t - 10 }); put(path.join(STATE, 'flow.p4.json'), { project: 7, ts: t });
       put(path.join(STATE, 'ci.json'), {}); put(path.join(STATE, 'flow-events.jsonl'), [{ project: NAME, event: 'gate_tamper' }, { project: 'constructor', event: 'gate_tamper' }, { project: '__proto__', event: 'gate_tamper' }].map(e => JSON.stringify({ ts: t, ...e })).join('\n') + '\n');

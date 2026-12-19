@@ -3,7 +3,7 @@
 keeps exit codes and row format, and --full keeps every row. Run: python3 tests/doctor_fast_test.py
 Opt-in differential (about 2.5 min): DOCTOR_DIFF=1 python3 tests/doctor_fast_test.py  compares --full against the pre-split doctor (git show DOCTOR_BASE:bin/doctor, default HEAD)."""
 import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import shipmiracle_isolation; shipmiracle_isolation.apply_to_environ()   # test isolation: fresh HOME/SHIPMIRACLE_HOME/CONFIG/STATE unless already temp
-import os, re, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 WS = Path(__file__).resolve().parent.parent
 fails = 0
@@ -66,6 +66,52 @@ check("fixture HOME: project rows come from the background job (proj: ... uncomm
 (H / ".local/state/shipmiracle/flow-errors.log").write_text(time.strftime("%Y-%m-%d %H:%M:%S") + " Traceback IndexError\n")
 rc, o, dt = run([], home=H, path=SAFE)
 check("flow-errors row still red in fast mode", "  FAIL team flow check logged 1 internal error(s)" in o, o[-500:])
+
+# ---- guards off on purpose (marker <state>/v1/guards-off.json): the removed hooks, deny rules and git hook folders are a valid state, never FAIL; without the marker they still are
+SD = H / ".local/state/shipmiracle"; MK = SD / "v1/guards-off.json"
+cenv = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}; cenv.update(SHIPMIRACLE_TEST="1", SHIPMIRACLE_STATE=str(SD), HOME=str(H))
+r_ = subprocess.run([sys.executable, str(WS / "bin/shipm"), "config", "set", "hooks.dispatcher", "v1"], env=cenv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+check("fixture: hooks.dispatcher set to v1 in the temp config", r_.returncode == 0, r_.stdout + r_.stderr)
+(P / "CLAUDE.md").write_text("<!-- SHIPMIRACLE-STANDARD BEGIN -->\nx\n<!-- SHIPMIRACLE-STANDARD END -->\n"); (P / "docs").mkdir(exist_ok=True); (P / "docs/STATUS.md").write_text("Updated: 2026-12-19\n")
+g("add", "."); g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+GH = SD / "guards-off/git-hooks/proj"; GH.mkdir(parents=True); (GH / "post-commit").write_text("#!/bin/sh\nexit 0\n"); (GH / "post-commit").chmod(0o755)
+g("config", "core.hooksPath", str(GH))
+def marker(halves, since="2026-12-19T01:00:00+0300"):
+    MK.parent.mkdir(parents=True, exist_ok=True); MK.write_text(json.dumps({"v": 1, "since": since, "by": "guards-off script", "halves": halves}))
+HOOKFAIL = re.compile(r"^  FAIL (hook \S+ not registered|proj: auto-push hook not installed|gate files not protected)", re.M)
+rc, o, dt = run([], home=H, path=SAFE)
+check("no marker (hooks removed, hooksPath in a guards-off folder): the old FAIL rows are all still there",
+      "  FAIL hook PreToolUse not registered" in o and "  FAIL proj: auto-push hook not installed" in o and "guards off on purpose" not in o, o[-900:])
+marker(["claude", "git"])
+rc, o, dt = run([], home=H, path=SAFE)
+check("marker (both halves): no FAIL for the hooks, the deny rules or the auto-push hook folder", not HOOKFAIL.search(o), [l for l in o.splitlines() if "FAIL" in l])
+check("marker: the valid state is shown as ok/info rows with the date, not hidden",
+      "  info guards off on purpose (guards-off marker since 2026-12-19, halves: claude git)" in o and "  ok   gate hooks (shipm-hook) off on purpose (guards-off marker since 2026-12-19)" in o
+      and "  ok   proj: git guards off on purpose (guards-off marker); auto-push hook from the guards-off folder" in o, o[-1200:])
+check("marker: the deny row is ok (config/gate-deny.off present) or a warning that the file is missing, never a FAIL", ("  ok   deny rules off on purpose" in o) or ("  warn guards are off but config/gate-deny.off is missing" in o), [l for l in o.splitlines() if "deny" in l])
+check("marker: the other FAIL rows of this fixture (e.g. keep-awake, flow errors) still show: only the guard rows are excused", "  FAIL team flow check logged" in o)
+marker(["git"])
+rc, o, dt = run([], home=H, path=SAFE)
+check("marker with the git half only: hook rows FAIL again, the project folder row stays ok", "  FAIL hook PreToolUse not registered" in o and "  ok   proj: git guards off on purpose" in o and "proj: auto-push hook not installed" not in o, o[-700:])
+marker(["claude"])
+rc, o, dt = run([], home=H, path=SAFE)
+check("marker with the claude half only: hooks are excused, the git hook folder row FAILs again", "  FAIL hook PreToolUse not registered" not in o and "  FAIL proj: auto-push hook not installed" in o, o[-700:])
+marker(["claude", "git"])
+(GH / "post-commit").chmod(0o644)
+rc, o, dt = run([], home=H, path=SAFE)
+check("marker, but the hook in the guards-off folder is not executable: FAIL (post-commit would stop silently)", "  FAIL proj: auto-push hook not installed" in o, o[-500:])
+(GH / "post-commit").chmod(0o755); shutil.move(str(GH), str(GH) + ".gone")
+rc, o, dt = run([], home=H, path=SAFE)
+check("marker, but the hook folder is missing: FAIL", "  FAIL proj: auto-push hook not installed" in o, o[-500:])
+shutil.move(str(GH) + ".gone", str(GH))
+for label, content in (("not json", "{x"), ("wrong version", json.dumps({"v": 2, "since": "x", "halves": ["claude", "git"]})), ("bad half", json.dumps({"v": 1, "since": "x", "halves": ["all"]}))):
+    MK.write_text(content)
+    rc, o, dt = run([], home=H, path=SAFE)
+    check("a marker that is %s counts as 'guards on': FAIL rows come back" % label, "  FAIL hook PreToolUse not registered" in o and "guards off on purpose" not in o, o[-400:])
+MK.unlink(); os.symlink(str(SD / "x.json"), str(MK)); (SD / "x.json").write_text(json.dumps({"v": 1, "since": "x", "halves": ["claude", "git"]}))
+rc, o, dt = run([], home=H, path=SAFE)
+check("a marker that is a symlink counts as 'guards on'", "  FAIL hook PreToolUse not registered" in o and "guards off on purpose" not in o, o[-400:])
+MK.unlink()
 
 # ---- --full is accepted and keeps the old text for its rows (only the test-suite rows of ONE lane, via the real run in the differential below)
 if os.environ.get("DOCTOR_DIFF") == "1":

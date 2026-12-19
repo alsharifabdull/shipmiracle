@@ -378,15 +378,12 @@
 <div class="tp" role="tabpanel" id="p-setup" aria-labelledby="t-setup" tabindex="0">
 <figure class="win"><div class="win-bar" aria-hidden="true">Setup &middot; sample</div>
 <div class="pn">
-<p class="set-h">Setup &middot; 2 to fix</p>
+<p class="set-h">Setup complete</p>
 <div class="set-rows">
-<div class="set-r todo"><span class="mk" aria-hidden="true"></span>GitHub login<em>Fix</em></div>
-<div class="set-r todo"><span class="mk" aria-hidden="true"></span>Project registry<em>Fix</em></div>
-<div class="set-r"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Claude Code login</div>
-<div class="set-r"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>VS Code</div>
-<div class="set-r"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>git, python3, node</div>
+<div class="set-r"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Everything Shipmiracle needs is in place.</div>
 </div>
-<div class="mrow"><span class="mbtn">Re-check</span><span class="mbtn">Details</span></div>
+<div class="mrow"><span class="mbtn">Check again</span><span class="mbtn">Details (22 checks)</span></div>
+<p class="note">With a required step missing, the tab reads &ldquo;Setup &middot; N to fix&rdquo; and lists only what needs you.</p>
 </div></figure>
 </div>
 
@@ -404,7 +401,7 @@
 </div>
 <div class="fgrid" id="fgrid">
 <div class="fsum">
-<p class="big">44</p>
+<p class="big">45</p>
 <p class="fsum-t">features in 7 groups</p>
 <button type="button" class="tg" aria-pressed="false" data-toggle-detail><span>Show details</span></button>
 </div>
@@ -441,7 +438,7 @@
 <li><b>Reports tab</b><span>PASS, FAIL, BLOCKED, failures first.</span></li>
 <li><b>Ideas tab</b><span>Every project&rsquo;s ideas in one list.</span></li>
 <li><b>Health tab</b><span>Frozen chats and stuck steps.</span></li>
-<li><b>Setup tab</b><span>The <code>shipm init --check</code> list with Fix, Skip, Re-check.</span></li>
+<li><b>Setup tab</b><span>The <code>shipm init --check</code> list: &ldquo;Setup complete&rdquo; with Check again, or &ldquo;Setup &middot; N to fix&rdquo; with Fix and Skip.</span></li>
 <li><b>Timeline and releases</b><span>Last release, changes since and History, on each project card.</span></li>
 <li><b>Ask aside</b><span>A side question without leaving your chat.</span></li>
 <li><b>You stay in control</b><span>Most buttons only type the command into a terminal for you to read and run. Setup&rsquo;s Fix, Skip and Quick setup run after your click.</span></li>
@@ -460,7 +457,7 @@
 </section>
 
 <section class="fcard" aria-labelledby="g-auto">
-<header><svg class="ico gi" aria-hidden="true"><use href="#i-clock"/></svg><h3 id="g-auto">Automation</h3><span class="count">7</span></header>
+<header><svg class="ico gi" aria-hidden="true"><use href="#i-clock"/></svg><h3 id="g-auto">Automation</h3><span class="count">8</span></header>
 <ul>
 <li><b>An awake guard</b><span>Keeps the Mac awake for work. macOS.</span></li>
 <li><b>Awake while Claude works</b><span>Idle sleep is held off for each call.</span></li>
@@ -468,6 +465,7 @@
 <li><b>Keep going</b><span>Claude is sent back to finish.</span></li>
 <li><b>A daily job</b><span>Every day at 09:00.</span></li>
 <li><b>A weekly tidy report</b><span>Read-only disk use per project.</span></li>
+<li><b>A weekly cleanup</b><span>Off until you turn it on. Removes leftovers that rebuild themselves or that nothing uses, across all your projects. Previews first; never touches unsaved or unpushed work.</span></li>
 <li><b>Long jobs with a deadline</b><span><code>shipm bg 30 -- cmd</code> ends the job when time is up.</span></li>
 </ul>
 </section>
@@ -475,12 +473,12 @@
 <section class="fcard" aria-labelledby="g-safe">
 <header><svg class="ico gi" aria-hidden="true"><use href="#i-shield"/></svg><h3 id="g-safe">Safety</h3><span class="count">6</span></header>
 <ul>
-<li><b>A safety gate in hooks</b><span>Each step is checked. Skips are said out loud.</span></li>
-<li><b>Hard stops</b><span>A public push or deploy waits for you.</span></li>
-<li><b>A push check</b><span>An offline pre-push guard applies your registry rules.</span></li>
-<li><b>Owner commands stay out of chat</b><span>Setup and uninstall refuse to run in a chat.</span></li>
-<li><b>Local, and masked</b><span>No network calls of its own. Secrets are masked.</span></li>
-<li><b>Hooks fail open</b><span>A missing hook shows &ldquo;gate OFF&rdquo; instead of failing.</span></li>
+<li><b>A safety gate in hooks</b><span>Optional guard. Each step is checked and skips are said out loud. You can switch it off.</span></li>
+<li><b>Hard stops</b><span>Optional guard. A public push or deploy waits for you. You can switch it off.</span></li>
+<li><b>A push check</b><span>Optional guard. An offline pre-push check applies your registry rules. You can switch it off.</span></li>
+<li><b>Owner commands ask for a terminal</b><span>Setup and uninstall stop when they see a chat and tell you to run them yourself. A convenience, not a lock.</span></li>
+<li><b>Local, and masked</b><span>No network calls of its own by default. Secrets are masked.</span></li>
+<li><b>Hooks fail open</b><span>If a hook script is missing, you see &ldquo;Shipmiracle gate OFF&rdquo; and the work carries on without that check. Nothing is blocked, and nothing is checked until you repair it.</span></li>
 </ul>
 </section>
 
@@ -489,8 +487,8 @@
 <ul>
 <li><b>Guided setup</b><span><code>shipm init</code> is safe to re-run and can be resumed.</span></li>
 <li><b>Check only</b><span><code>shipm init --check</code> and <code>shipm doctor</code> change nothing.</span></li>
-<li><b>Quick setup</b><span>Five choices in one card.</span></li>
-<li><b>macOS, Linux, WSL 2</b><span>macOS first. Linux and WSL 2 are experimental.</span></li>
+<li><b>Quick setup</b><span>Six choices in one card, one of them &ldquo;Helpers only&rdquo;: tracking and reminders, and nothing that blocks a step.</span></li>
+<li><b>macOS, Linux, WSL 2</b><span>macOS first. Linux: the tests run on GitHub&rsquo;s Ubuntu runners and in a container, not on a real Linux desktop. WSL 2: not tested. Both are experimental.</span></li>
 <li><b>Reversible</b><span><code>shipm uninstall</code> shows a dry run, then reverses writes.</span></li>
 </ul>
 </section>
@@ -553,7 +551,7 @@
 </details>
 <details>
 <summary>Does it send my code anywhere?</summary>
-<p>No. It runs on your machine, with no network calls of its own.</p>
+<p>No. It runs on your machine, with no network calls of its own by default.</p>
 </details>
 <details>
 <summary>Do I still use Claude Code?</summary>

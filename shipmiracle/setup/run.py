@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from .. import ShipmiracleError, UsageError, paths, platform as aplat, state
+from .. import ShipmiracleError, UsageError, guardsoff, paths, platform as aplat, state
 from . import guard_home, manifest, rows
 
 SCHEMA_V = 1
@@ -190,6 +190,14 @@ def evaluate(ctx) -> dict:
         out.append({"n": r["n"], "id": r["id"], "title": r["title"], "need": r["need"], "state": st, "detail": detail,
                     "connect": {"kind": r["connect"]["kind"], "text": rows.connect_text(r)}, "fix": rows.field(r, "fix"), "undo": rows.field(r, "undo"), "writes": list(rows.field(r, "writes")),
                     "stage": r["stage"], "class": r["class"], "os_supported": rows.supported(r), "docs": r["docs"]})
+    if guardsoff.active("claude") and not rows._helpers_mode():     # (helpers mode: nothing that blocks is registered, so the marker excuses nothing and the normal Fix text stays)
+        # guards off on purpose (owner choice): the Engine row stays green (not a row to fix) and says so; its Fix installs the team only
+        for x in out:
+            if x["id"] == "engine":
+                x["fix"] = "Guards are off on purpose: only installs or updates the agent team (shipm agents install). It never registers hooks."
+                x["writes"] = ["~/.claude/agents"]
+                if x["state"] == "green":
+                    x["guards_off"] = True            # extra key for the panel (it ignores keys it does not know); present only while the marker exists
     ready = all(x["state"] == "green" for x in out if x["n"] in rows.READY_ROWS)
     return {"v": SCHEMA_V, "ready": ready, "os": {"kind": aplat.kind(), "line": aplat.describe()}, "rows": out}
 

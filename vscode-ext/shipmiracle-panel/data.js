@@ -541,22 +541,13 @@ function verdictMode(cfg) {                                       // gate.verdic
 // Path comparison key, like shipmiracle/paths.py fold(): case-insensitive and NFC on macOS and on a WSL Windows drive (/mnt/<letter>), exact case elsewhere.
 const IS_WSL = process.platform === 'linux' && /microsoft/i.test(os.release());
 const foldPath = p => (process.platform === 'darwin' || (IS_WSL && /^\/mnt\/[A-Za-z](\/|$)/.test(p))) ? p.normalize('NFC').toLowerCase() : p;
-// The project rule: direct child of dev, not dot-named, with .git, and ONE name per folder (same as shipmiracle/projects.py names()): a second name for a folder that is
-// already listed (a symlink alias, or a case variant on a case-insensitive disk) is the same project, so it is not a second card. The real folder wins over a symlink; two
-// symlinks: the first by name. Two different folders with look-alike names (ALJUF-Deploy / aljuf_deploy) stay two cards: they are two projects.
-function listProjectNames(dev) {
-  let names; try { names = fs.readdirSync(dev).filter(n => !n.startsWith('.') && fs.existsSync(path.join(dev, n, '.git'))).sort(); } catch (e) { return []; /* no folder */ }
-  const kept = new Map();
-  const hide = showEngine() ? new Set() : new Set(engineDirs(dev).map(foldPath));     // the engine checkout is the tool, not a project (locations.js engineDirs; config projects.show_engine lists it)
-  for (const n of names) {
-    const dir = path.join(dev, n); let key = dir, link = false;
-    try { key = foldPath(fs.realpathSync(dir)); link = fs.lstatSync(dir).isSymbolicLink(); } catch (e) { /* unreadable: keep it under its own path */ }
-    if (hide.has(key)) continue;
-    const old = kept.get(key);
-    if (!old || (old.link && !link)) kept.set(key, { n, link });
-  }
-  return [...kept.values()].map(x => x.n).sort();
-}
+// The project rule lives in listing.js (same as shipmiracle/projects.py names()): a direct child of dev, not dot-named, a REAL repo that is not a worktree of another folder, with a registry
+// entry whose role is `project` (no registry file or an unreadable one: every such repo folder, so a first run shows something). ONE name per folder: a second name for a folder that is
+// already listed (a symlink alias, or a case variant on a case-insensitive disk) is the same project, so it is not a second card. The real folder wins over a symlink; two symlinks: the
+// first by name. Two different folders with look-alike names (ALJUF-Deploy / aljuf_deploy) stay two cards: they are two projects. The engine checkout is hidden (locations.js engineDirs;
+// config projects.show_engine lists it).
+const LISTING = require('./listing');
+function listProjectNames(dev) { return LISTING.listing(dev).names; }
 
 // ---- F9 quiet fact (UX addendum 5c): "no new step for N min" while the chat is working. PROGRESS = the newest of a stage change, a flow step, a report written, a commit, a STATUS change,
 // an agent start or finish. A transcript write alone is NOT progress (it only proves the chat is alive; the stall signals already cover a silent one). Everything here is a stat of a file that
@@ -591,7 +582,7 @@ function asideReturned() {
   return l.filter(r => r && typeof r === 'object' && typeof r.project === 'string' && (r.why === 'work' || r.why === 'hard_stop') && Number.isInteger(r.ts) && nowS - r.ts < 86400).slice(-5).map(r => ({ project: DETAIL.sanitize(r.project, 100), why: r.why, ts: r.ts }));
 }
 async function collect() {
-  const names = listProjectNames(DEV);
+  const lst = LISTING.listing(DEV), names = lst.names.concat(lst.inbox).sort();      // the Ideas inbox (a helper) is read for its line and the ask inbox, never shown as a card
   const held = heldNames();
   const cfg = readJSON(path.join(WS, 'config', 'flow.json')) || {};
   const refusals = refusalsToday(names);
@@ -704,7 +695,7 @@ async function collect() {
     }
   }
   return { at: Date.now(), plan: plan(), ledger: led, projects, guard, ask, remote: { state: remoteSeen }, autopilot: { until_disabled_supported: false }, capabilities: { ...capsSeen }, asideReturned: asideReturned(),   // flips to true when the engine reports the standing-charter commands (autopilot-scope-design section 8)
-   health, modelReset, levelSwitch, creating, pnotice, reports, tidy: TIDYX.load(STATE, names) };
+   health, modelReset, levelSwitch, creating, pnotice, reports, tidy: TIDYX.load(STATE, names), listing: (() => { const na = lst.unlisted.filter(x => x.reason === 'not-registered').map(x => x.name); return { mode: lst.mode, notAdded: na.slice(0, 50), count: na.length }; })() };   // the quiet 'N folders not added' line (panel.js)
 }
 
 module.exports = { collect, listProjectNames, resolveAgent, ALIASES, quietThreshold, quietOf };

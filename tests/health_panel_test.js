@@ -51,7 +51,7 @@ check('a stalled agent with no health item stays a plain span', /<span class="ch
 check('item.agent picks the right frozen_agent item for each stalled agent', (() => { const x = html({ plan: { meters: [] }, guard: {}, projects: [{ ...base, name: 'S', agents: [{ id: 'A2', type: 'qa-engineer', mode: '', mins: 30, quiet: 1500, stalled: true }], health: [fx({ id: 'fa1', kind: 'frozen_agent', agent: 'A1' }), fx({ id: 'fa2', kind: 'frozen_agent', agent: 'A2' })] }], ask: null }, {}); return /class="chip stall" data-hopen="fa2"/.test(x); })());
 check('the dead report op is gone from the panel', !/Ask to report/.test(require('fs').readFileSync(path.join(__dirname, '../vscode-ext/shipmiracle-panel/panel.js'), 'utf8')));
 check('destructive_chain false beats the fallback set (relaunch chain with no Sure?)', !/data-op="fix"[^>]*data-confirm/.test(page(H([fx({ id: 'n3', chain: ['relaunch'], actions: ['relaunch'], destructive_chain: false })]))));
-check('the package version is 0.5.5', require(path.join(__dirname, '../vscode-ext/shipmiracle-panel/package.json')).version === '0.5.5');
+check('the package version is 0.5.6', require(path.join(__dirname, '../vscode-ext/shipmiracle-panel/package.json')).version === '0.5.6');
 check('panel.js never prints the old no-answer phrase', !new RegExp('your ' + 'call').test(require('fs').readFileSync(path.join(__dirname, '../vscode-ext/shipmiracle-panel/panel.js'), 'utf8')));
 console.log(fails ? '\nFAILED: ' + fails : '\nALL PASS');
 process.exit(fails ? 1 : 0);

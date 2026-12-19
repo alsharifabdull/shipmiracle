@@ -8,17 +8,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-from .. import ShipmiracleError, UsageError, agents, ask, config, folder_check, paths, platform as aplat, projects, registry, settings_sync, state, timer
+from .. import ShipmiracleError, UsageError, agents, ask, config, folder_check, guardsoff, paths, platform as aplat, projects, registry, settings_sync, state, timer
 from . import call, manifest, _env, tool
 
 READY_ROWS = (0, 1, 2, 3, 4, 5, 7)
 SHIPMIRACLE_EXT = "shipmiracle.shipmiracle-panel"
 CLAUDE_EXT = "anthropic.claude-code"
 LAUNCHD = (("guard", "com.shipmiracle.guard"), ("daily", "com.shipmiracle.daily"))
+LAUNCHD_OPTIONAL = (("cleanup", "com.shipmiracle.cleanup"),)       # written by `shipm cleanup schedule on`, not by init; recorded in the manifest so `shipm uninstall` removes it
 
 
 def _cfg(key):
@@ -112,7 +114,39 @@ def hook_selftest(ctx):
     return True, ""
 
 
+def probe_engine_guards_off(ctx):
+    """The Engine row while the guards-off marker lists the claude half (owner choice): the gate hooks are removed ON PURPOSE, so they are not checked (no red
+    row for them, no hook self-test) and nothing here may register them. Still checked: the engine checkout, the agent team (the Fix installs only that) and the shipm link."""
+    eng = os.path.realpath(str(ctx.engine))
+    cur = engine_dir_value(ctx)
+    if cur is not None and os.path.realpath(str(cur)) != eng:
+        return "red", "engine.dir points to another checkout (%s); run `shipm init` from that checkout, or unset it" % cur
+    try:
+        pl = agents.install(dry_run=True)
+        if agents.manifest() is None or any(a["action"] in ("install", "update", "remove") for a in pl["actions"]):
+            return "red", "the agent team is not (fully) installed in ~/.claude/agents (Fix installs only the team: the guards stay off)"
+    except ShipmiracleError as e:
+        return "red", "agent team cannot be checked (%s)" % e
+    link = _bin_link()
+    if os.path.lexists(str(link)) and os.path.realpath(str(link)) != os.path.realpath(str(ctx.engine / "bin" / "shipm")):
+        return "red", "~/.local/bin/shipm exists and points elsewhere: not replaced (remove it yourself, then Fix)"
+    notes = []
+    if cur is None:
+        notes.append("engine.dir not set")
+    if not os.path.lexists(str(link)):
+        notes.append("~/.local/bin/shipm missing")
+    return "green", "%s: the gate hooks and deny rules are removed on purpose, agent team installed%s. Turn them on again with your guards-off switch (on)" % (
+        guardsoff.phrase(), ("; note: " + ", ".join(notes)) if notes else "")
+
+
+def _helpers_mode():
+    """True when the owner's config says hooks.dispatcher helpers: that mode registers nothing that blocks, so the guards-off marker never excuses it (a broken helpers install is red)."""
+    return _cfg("hooks.dispatcher") == "helpers"
+
+
 def probe_engine(ctx):
+    if guardsoff.active("claude") and not _helpers_mode():
+        return probe_engine_guards_off(ctx)
     eng = os.path.realpath(str(ctx.engine))
     miss = []
     cur = engine_dir_value(ctx)
@@ -120,10 +154,11 @@ def probe_engine(ctx):
         miss.append("engine.dir not set")
     elif os.path.realpath(str(cur)) != eng:
         return "red", "engine.dir points to another checkout (%s); run `shipm init` from that checkout, or unset it" % cur
-    if _cfg("hooks.dispatcher") != "v1":
-        miss.append("hooks.dispatcher is %s, not v1" % (_cfg("hooks.dispatcher") or "legacy"))
+    hmode = "helpers" if _cfg("hooks.dispatcher") == "helpers" else "v1"      # the owner's Helpers-only choice (nothing that blocks) stays what it is: it is checked, never turned into v1
+    if _cfg("hooks.dispatcher") != hmode:
+        miss.append("hooks.dispatcher is %s, not v1 (or helpers)" % (_cfg("hooks.dispatcher") or "legacy"))
     try:
-        if settings_sync.apply(mode="v1", dry_run=True)["changed"]:
+        if settings_sync.apply(mode=hmode, dry_run=True)["changed"]:
             miss.append("hooks not registered in ~/.claude/settings.json")
     except ShipmiracleError as e:
         return "red", "settings.json problem: %s" % e
@@ -234,20 +269,57 @@ def probe_projects(ctx):
     return ("green", "%s exists" % _tilde(d)) if d.is_dir() else ("red", "%s does not exist" % _tilde(d))
 
 
-def _missing_ids():
+_HELPER_TOKENS = {"staging", "backup", "backups", "desk", "test", "tests", "sandbox", "tmp", "temp"}
+
+
+def looks_like_helper(name) -> bool:
+    """A folder name that reads like a helper repo (staging, backup(s), desk, test, sandbox, tmp, ci-template): init never adds it by itself."""
+    low = str(name).lower()
+    return low == "ci-template" or "ci-template" in low or any(t in _HELPER_TOKENS for t in re.split(r"[^a-z0-9]+", low) if t)
+
+
+def registry_plan():
+    """What init's registry row does: (add ids, [(name, why not added)], proposal). Only real repo folders that are not worktrees are looked at (projects.candidates);
+    an id already in the registry is left alone. A folder is ADDED only when it has a real git remote and does not look like a helper; every other unregistered
+    folder is only listed with the exact `registry set` line, because init cannot know whether it is a project."""
     prop = registry.propose()
     have = registry.load()["projects"]
-    return [i for i in sorted(prop["projects"]) if i not in have], prop
+    add, skip = [], []
+    for i in sorted(prop["projects"]):
+        if i in have:
+            continue
+        e = prop["projects"][i]
+        if looks_like_helper(e["name"]):
+            skip.append((e["name"], "looks like a helper"))
+        elif not e.get("remote"):
+            skip.append((e["name"], "no git remote"))
+        else:
+            add.append(i)
+    return add, sorted(skip), prop
+
+
+def _missing_ids():
+    add, _skip, prop = registry_plan()
+    return add, prop
+
+
+def _skip_lines(skip) -> str:
+    return "; ".join("%s (%s): shipm registry set %s role project|helper" % (n, w, shlex.quote(n)) for n, w in skip[:6]) + ("; ... %d more" % (len(skip) - 6) if len(skip) > 6 else "")
 
 
 def probe_registry(ctx):
     if not paths.dev_dir().is_dir():
         return "red", "needs the projects folder first (row 7)"
     try:
-        miss, prop = _missing_ids()
+        add, skip, prop = registry_plan()
     except ShipmiracleError as e:
         return "red", "registry problem: %s" % e
-    return ("red", "%d project(s) not in the registry" % len(miss)) if miss else ("green", "%d project(s) registered" % len(prop["projects"]))
+    names = ", ".join(prop["projects"][i]["name"] for i in add[:8])
+    if add:
+        return "red", "%d project(s) with a git remote not in the registry: %s%s%s" % (
+            len(add), names, ", ..." if len(add) > 8 else "", ("; not added by init: " + _skip_lines(skip)) if skip else "")
+    have = registry.load()["projects"]
+    return "green", "%d project(s) registered%s" % (len(have), ("; not added: " + _skip_lines(skip)) if skip else "")
 
 
 def _loaded(label) -> bool:
@@ -423,14 +495,14 @@ def probe_connectors(ctx):
     return "advisory", base + (("; MCP servers: " + ", ".join(n[:10]) + ("..." if len(n) > 10 else "")) if n else "; no MCP servers found")
 
 
-PREF_KEYS = ("prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.keep_awake", "prefs.notify")
+PREF_KEYS = ("prefs.lang", "paths.projects_dir", "prefs.autonomy", "prefs.keep_awake", "prefs.notify", "prefs.hooks")
 
 
 def probe_prefs(ctx):
     """Row 20: green once the quick-setup answers are stored (or the owner confirmed them); until then the defaults are used and nothing is red."""
     if ctx.init_state.get("prefs_done") or all(_cfg(k) is not None for k in PREF_KEYS if not (k == "prefs.keep_awake" and aplat.kind() in ("wsl", "windows"))):
         return "green", "your choices are saved (shipm init --prefs to change them)"
-    return "skipped", "not answered yet: defaults are used (shipm init --prefs asks 5 short questions)"
+    return "skipped", "not answered yet: defaults are used (shipm init --prefs asks 6 short questions)"
 
 
 def apply_prefs(ctx):
@@ -449,7 +521,23 @@ def probe_never(ctx):
 
 
 # ------------------------------------------------------------------ applies (each returns a one-line result)
+def apply_engine_team_only(ctx):
+    """The Engine Fix while guards are off on purpose: install or update the agent team ONLY (`shipm agents install`). It never sets hooks.dispatcher and never
+    registers hooks in ~/.claude/settings.json (that would put the blocking guards back)."""
+    ud = agents.user_dir()
+    pl = agents.install(dry_run=True)
+    if agents.manifest() is None or any(a["action"] in ("install", "update", "remove") for a in pl["actions"]):
+        pre = agents.manifest() is not None
+        manifest.ensure_dirs(0, ud)
+        with manifest.recorded(0, "agents_install", "agents", before=pre, before_sha256=manifest.current_sha({"action": "agents_install"}), preexisting=pre):
+            agents.install(ws=ctx.engine)
+        return "set up: team installed (guards are off on purpose: no hooks registered)"
+    return "already in place (guards are off on purpose: no hooks registered)"
+
+
 def apply_engine(ctx):
+    if guardsoff.active("claude") and not _helpers_mode():
+        return apply_engine_team_only(ctx)
     eng = ctx.engine
     done = []
     if "engine.dir" in config.SCHEMA:
@@ -457,16 +545,17 @@ def apply_engine(ctx):
             done.append("engine.dir")
     elif ctx.init_state.get("engine_dir") != str(eng):
         ctx.init_state["engine_dir"] = str(eng); ctx.save_init(); done.append("engine.dir (kept in init.json)")
-    if _set_cfg(ctx, 0, "hooks.dispatcher", "v1"):
-        done.append("hooks.dispatcher=v1")
+    hmode = "helpers" if _cfg("hooks.dispatcher") == "helpers" else "v1"      # an engine that runs in helpers mode stays in helpers mode (re-running init must never switch the refusing modules back on)
+    if _set_cfg(ctx, 0, "hooks.dispatcher", hmode):
+        done.append("hooks.dispatcher=" + hmode)
     sp = settings_sync.settings_path()
-    if settings_sync.apply(mode="v1", dry_run=True)["changed"]:
+    if settings_sync.apply(mode=hmode, dry_run=True)["changed"]:
         manifest.ensure_dirs(0, sp.parent)
         before = manifest.sha_file(sp)
         bak = manifest.backup_file(sp, "settings.json")
         mode = (os.lstat(str(sp)).st_mode & 0o777) if before else None
         with manifest.recorded(0, "settings_sync", sp, before=before, before_sha256=before, backup=bak, mode=mode):
-            settings_sync.apply(mode="v1")
+            settings_sync.apply(mode=hmode)
         done.append("hooks registered")
     ud = agents.user_dir()
     pl = agents.install(dry_run=True)
@@ -536,8 +625,9 @@ def apply_registry(ctx):
     if not paths.dev_dir().is_dir():
         return "needs the projects folder first (row 7)"
     miss, prop = _missing_ids()
+    skip = registry_plan()[1]
     if not miss:
-        return "already in place"
+        return "already in place" + (" (not added: " + _skip_lines(skip) + ")" if skip else "")
     sids = {i: manifest.begin(8, "registry_add", i, before=None, before_sha256=None) for i in miss}
     if manifest.FAULT:
         manifest.FAULT("begin:registry_add:*")
@@ -547,7 +637,7 @@ def apply_registry(ctx):
     cur = {s["id"]: s for s in manifest.load()["steps"]}
     for i, sid in sids.items():
         manifest.commit(sid, manifest.current_sha(cur[sid]))
-    return "registered %d project(s)" % len(added)
+    return "registered %d project(s)%s" % (len(added), ("; not added: " + _skip_lines(skip)) if skip else "")
 
 
 def render_plist(label, engine) -> bytes:
@@ -679,8 +769,8 @@ ROWS = [
          "Runs the GitHub sign-in (asks first).", "Nothing to undo; Shipmiracle never removes a login.", [], probe_github, apply_github),
     _row(7, "projects", "Projects folder", "required", _hint("prompt", "Confirm the folder for your projects (default ~/Developer)."),
          "Creates the folder if it is missing (asks first).", "Removes the folder only if init created it and it is still empty.", ["~/Developer"], probe_projects, apply_projects),
-    _row(8, "registry", "Project registry", "required", _hint("write", "Adds your existing projects to the registry from their git remotes."),
-         "Adds the missing projects to ~/.config/shipmiracle/registry.json.", "Forgets the ids init added (if unchanged).", ["~/.config/shipmiracle/registry.json"], probe_registry, apply_registry),
+    _row(8, "registry", "Project registry", "required", _hint("write", "Adds your existing projects that have a git remote to the registry. Folders that look like helpers (staging, backup, desk, test, sandbox) or have no remote are listed, not added: you decide each with `shipm registry set NAME role project` or `role helper`."),
+         "Adds the real repo folders with a git remote (not helper-looking names, not worktrees) to ~/.config/shipmiracle/registry.json; prints the exact line for every other folder.", "Forgets the ids init added (if unchanged).", ["~/.config/shipmiracle/registry.json"], probe_registry, apply_registry),
     _row(9, "guard", "Awake guard", "optional", _hint("write", "Installs two launchd jobs for your account: the awake guard and the daily report."),
          "Renders templates/launchd/*.in, writes ~/Library/LaunchAgents/com.shipmiracle.*.plist, `launchctl bootstrap` (asks first). Prints the sudo line; never runs it.",
          "launchctl bootout, then deletes the plist if unchanged.", ["~/Library/LaunchAgents/com.shipmiracle.guard.plist", "~/Library/LaunchAgents/com.shipmiracle.daily.plist"], probe_guard, apply_guard,

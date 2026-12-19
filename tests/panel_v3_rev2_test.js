@@ -42,7 +42,8 @@ const cardJs = nm => `[...document.querySelectorAll('.card')].find(c => c.queryS
 
     // 2. the dot rail
     const rails = await S.ev(`[...document.querySelectorAll('.card')].filter(c => c.querySelector('.rail')).map(c => ({ n: c.querySelector('.name').textContent, ty: c.querySelector('.tag').textContent, words: [...c.querySelectorAll('.rail .rs')].map(b => b.querySelector('.rw').textContent), cur: c.querySelectorAll('.rail [aria-current="step"]').length, h: [...c.querySelectorAll('.rail .rs')].map(b => Math.round(b.getBoundingClientRect().height)), w: [...c.querySelectorAll('.rail .rs')].map(b => Math.round(b.getBoundingClientRect().width)), cut: [...c.querySelectorAll('.rail .rw')].filter(x => x.scrollWidth > x.clientWidth + 0.5).length, cols: getComputedStyle(c.querySelector('.rail')).gridTemplateColumns.split(' ').length, st: c.dataset.state }))`);
-    check(T + 'the rail has 7 step buttons in the order of the type words (Brief Plan OK Build Test Review Ship ...)', rails.every(r => JSON.stringify(r.words) === JSON.stringify(F.NAMES[r.ty])), JSON.stringify(rails.filter(r => JSON.stringify(r.words) !== JSON.stringify(F.NAMES[r.ty])).slice(0, 2)));
+    const want = r => r.st === 'noplaybook' ? [...F.NAMES.software.slice(0, 6), 'Done'] : F.NAMES[r.ty];      // a card with no playbook has the grey rail with the software words and Done (19 Dec 2026)
+    check(T + 'the rail has 7 step buttons in the order of the type words (Brief Plan OK Build Test Review Ship ...)', rails.every(r => JSON.stringify(r.words) === JSON.stringify(want(r))), JSON.stringify(rails.filter(r => JSON.stringify(r.words) !== JSON.stringify(want(r))).slice(0, 2)));
     check(T + 'exactly one aria-current="step" on a card with an open request; none when idle, delivered or no request', rails.every(r => r.cur === ((['idle', 'delivered', 'noplaybook'].includes(r.st) || ['c-wait', 'c-lapsed', 'nocr-app', 'queued-app', 'held-app', 'off-app'].includes(r.n)) ? 0 : r.cur) && r.cur <= 1) && rails.filter(r => r.cur === 1).length > 20, JSON.stringify(rails.filter(r => r.cur > 1)));
     check(T + 'at 315 px the rail is one line of 7 columns, 40 px high; no word is cut; every column >= 24 px wide', rails.every(r => r.cols === 7 && r.h.every(h => h === 40) && r.w.every(w => w >= 24) && r.cut === 0), JSON.stringify(rails.filter(r => !(r.cols === 7 && r.h.every(h => h === 40) && r.cut === 0)).slice(0, 2)));
     const hidden = await S.ev(`[...document.querySelectorAll('.rail .rs')].filter(n => { const s = getComputedStyle(n); return s.backgroundColor !== 'rgba(0, 0, 0, 0)'; }).length`);
@@ -136,6 +137,14 @@ const cardJs = nm => `[...document.querySelectorAll('.card')].find(c => c.queryS
     check(`[${w}] .brow: 28 px high, slot positions equal on every card, no horizontal scroll`, r.g.every(x => x[0] === 28 && x[1] === r.g[0][1] && x[2] === r.g[0][2]) && r.hs, JSON.stringify([r.g.slice(0, 2), r.hs]));
     const nodots = await S.ev(`[...document.querySelectorAll('.rail .rs')].filter(n => getComputedStyle(n).backgroundColor !== 'rgba(0, 0, 0, 0)').length`);
     check(`[${w}] fallback grid also dots only: no box round any step`, nodots === 0);
+  }
+  // 0.1.4: GitHub's macOS runner measured 37 px columns (a classic 15 px scrollbar) and a wider fallback font, and cut "Review". The same two conditions are forced here on any machine: a 15 px scrollbar on the page
+  // and every rail word 6 % wider (letter-spacing .06em, about a Verdana-width font). The widest label must still fit at 315 and 280 px and at the 345 / 360 px widths where it already fitted.
+  for (const w of [315, 280, 345, 360]) {
+    const html = D.page('light', DATA()).replace('</head>', '<style>::-webkit-scrollbar{width:15px}.rw{letter-spacing:.06em}</style></head>');
+    await S.load(S.file('w-stress-' + w, html), w, '?tab=projects', 12000);
+    const r = await S.ev(`(() => { const rs = [...document.querySelectorAll('.rail .rs')], cut = rs.filter(b => { const x = b.querySelector('.rw'); return x.scrollWidth > x.clientWidth + .5; }).length; return { n: rs.length, cut, col: Math.round(Math.min(...rs.map(b => b.getBoundingClientRect().width)) * 10) / 10, cols: getComputedStyle(document.querySelector('.rail')).gridTemplateColumns.split(' ').length, fs: getComputedStyle(document.querySelector('.rail .rw')).fontSize }; })()`);
+    check(`[${w}] stress (15 px scrollbar + words 6 % wider): rail columns are ${r.col} px, ${w === 280 ? 'the 4 + 3 grid' : '7 columns'}, no word cut (${r.n} steps, font ${r.fs})`, r.n > 200 && r.cut === 0 && r.cols === (w === 280 ? 4 : 7), JSON.stringify(r));
   }
 
   // 5. sheets: Change, Safe mode, On its own

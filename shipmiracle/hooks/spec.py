@@ -1,6 +1,7 @@
 """Declarative hook registration for ~/.claude/settings.json (P4 spec section 6). Pure data and string building: no file is read or written here
 except bin/gate-deny (imported for its deny-rule list).
-Modes: legacy = the 17 script entries sync-tools wrote until P4, in the same order; shadow and v1 = one shipm-hook dispatcher entry per event."""
+Modes: legacy = the 17 script entries sync-tools wrote until P4, in the same order; shadow and v1 = one shipm-hook dispatcher entry per event;
+helpers = the dispatcher entries only for the events the record-and-remind modules need (nothing that can block is registered or allowed to run, see core.HELPER_MODULES)."""
 from __future__ import annotations
 
 import importlib.machinery
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from .. import UsageError, paths
 
-MODES = ("legacy", "shadow", "v1")
+MODES = ("legacy", "shadow", "v1", "helpers")
 DEFAULT_MODE = "legacy"
 FIXED_PREFIX = "$HOME/.local/share/shipmiracle/engine/hooks/"      # fallback when the engine path is unsafe in a hook command: the owner links this to the engine folder
 SAFE_RE = re.compile(r"(\$HOME)?/[A-Za-z0-9/._-]+")      # a space, quote or $ in the path would break the hook command line in settings.json
@@ -43,6 +44,20 @@ V1 = (
     ("StopFailure", None, ()), ("SubagentStart", None, ()), ("SubagentStop", None, ()),
     ("SessionStart", None, ()), ("Notification", None, ()), ("PreModelSwitch", None, ()),     # served by shipmiracle.hooks.project (session_start, shipmiracle_state, model_switch)
 )
+
+# helpers mode (H014): only what the helper modules need. Every module that can refuse, deny or ask (flow, plan_approval, agent_cap, keep_going, autopilot, guard_hook,
+# block_secrets, stop_fast, stop_tests) has no reason to be called, so the Stop --slow entry (stop_tests) and the PostToolUse "*" entry are not registered at all.
+# keep_awake + shipmiracle_state: UserPromptSubmit, PreToolUse "*", Stop, Notification; context: UserPromptSubmit; stage: Agent|Task (Pre), ExitPlanMode|Agent|Task (Post), Stop, SubagentStop;
+# agent_state: SubagentStart/Stop; limit_wait: StopFailure; session_start: SessionStart; save_plan: PostToolUse ExitPlanMode; model_switch: PreModelSwitch; plan_capture: the status line.
+# Every helpers entry carries the word `--helpers` after the event (`shipm-hook <Event> --helpers`): the dispatcher then runs in helpers mode WHATEVER the config says and
+# its shim never falls back to the old blocking scripts (a broken config or import means "do nothing", never a refusal).
+HELPERS_WORD = "--helpers"
+HELPERS = tuple((ev, matcher, (HELPERS_WORD,)) for ev, matcher in (
+    ("UserPromptSubmit", None), ("PreToolUse", "*"), ("PostToolUse", "ExitPlanMode|Agent|Task"),
+    ("Stop", None), ("StopFailure", None), ("SubagentStart", None), ("SubagentStop", None),
+    ("SessionStart", None), ("Notification", None), ("PreModelSwitch", None),
+))
+HELPER_NAMES = ("keep_awake", "agent_state", "limit_wait", "plan_capture", "context", "shipmiracle_state", "session_start", "save_plan", "model_switch", "stage")   # same list as core.HELPER_MODULES (a test keeps them equal)
 
 
 def check_mode(mode):
@@ -121,9 +136,9 @@ def build(mode, ws=None, home=None):
             hooks.setdefault(ev, []).append(_group(prefix + script, matcher))
         status = {"type": "command", "command": prefix + LEGACY_STATUSLINE, "padding": 0}
     else:
-        for ev, matcher, words in V1:
+        for ev, matcher, words in (HELPERS if mode == "helpers" else V1):
             hooks.setdefault(ev, []).append(_group(dispatcher_command(prefix, ev, words, home), matcher))
-        status = {"type": "command", "command": dispatcher_command(prefix, "StatusLine", (), home), "padding": 0}
+        status = {"type": "command", "command": dispatcher_command(prefix, "StatusLine", (HELPERS_WORD,) if mode == "helpers" else (), home), "padding": 0}
     return {"hooks": hooks, "statusLine": status, "env": dict(ENV_KEYS), "warning": warn}
 
 

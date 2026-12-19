@@ -158,6 +158,39 @@ check("hooks v1: no settings -> one FAIL row per event", o.count("  FAIL ") == l
 o = hk_run("legacy", {})
 check("hooks legacy: a missing legacy hook still FAILs", "  FAIL global hook keep-awake missing" in o and "fail=1" in o, o)
 check("plan-capture row is skipped under v1 and kept for legacy", 'if [[ "$HOOKMODE" == v1 ]]; then :' in SRC and "plan-capture status line missing" in SRC)
+# 19 Dec 2026: the guards-off marker block (goff_marker, GOFF_CLAUDE / GOFF_GIT, goff_hp_ok)
+GOFF = between("# goff-begin", "# goff-end")
+GS = T / "goffstate"; (GS / "v1").mkdir(parents=True)
+def goff(extra="", marker=None, link=False):
+    mk = GS / "v1/guards-off.json"
+    if mk.is_symlink() or mk.exists(): mk.unlink()
+    if marker is not None:
+        if link: (GS / "other.json").write_text(marker); os.symlink(str(GS / "other.json"), str(mk))
+        else: mk.write_text(marker)
+    return run(GOFF + '\n' + extra + '\necho "[$GOFF] $GOFF_CLAUDE $GOFF_GIT"', H, GS, FW).strip().splitlines()[-2]
+good = json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "x", "halves": ["claude", "git"]})
+check("goff: no marker -> empty, both 0", goff() == "[] 0 0", goff())
+check("goff: valid marker both halves -> date and halves, both 1", goff(marker=good) == "[2026-12-19 claude git] 1 1", goff(marker=good))
+check("goff: only the git half", goff(marker=json.dumps({"v": 1, "since": "2026-12-19", "halves": ["git"]})) == "[2026-12-19 git] 0 1")
+check("goff: only the claude half", goff(marker=json.dumps({"v": 1, "since": "2026-12-19", "halves": ["claude"]})) == "[2026-12-19 claude] 1 0")
+for label, mkr in (("not json", "{x"), ("version 2", json.dumps({"v": 2, "halves": ["claude"]})), ("unknown half", json.dumps({"v": 1, "halves": ["claude", "all"]})), ("halves not a list", json.dumps({"v": 1, "halves": "claude"})), ("not an object", "[1]")):
+    check("goff: %s -> ignored (fail closed)" % label, goff(marker=mkr) == "[] 0 0", goff(marker=mkr))
+check("goff: a symlinked marker is ignored", goff(marker=good, link=True) == "[] 0 0")
+HD = T / "gh-hooks/guards-off/git-hooks/p"; HD.mkdir(parents=True)
+probe = lambda hp: run(GOFF + '\ngoff_hp_ok "%s" && echo HP_OK || echo HP_NO' % hp, H, GS, FW)
+goff(marker=good)                      # (re)write a plain marker: the previous check left a symlink
+check("goff_hp_ok: an empty guards-off folder is fine (no post-commit means no auto-push, not an error)", "HP_OK" in probe(HD))
+(HD / "post-commit").write_text("#!/bin/sh\n"); (HD / "post-commit").chmod(0o755)
+check("goff_hp_ok: executable post-commit -> ok", "HP_OK" in probe(HD))
+(HD / "post-commit").chmod(0o644)
+check("goff_hp_ok: post-commit not executable -> not ok", "HP_NO" in probe(HD))
+(HD / "post-commit").unlink(); os.symlink("/nonexistent/__x__", str(HD / "post-commit"))
+check("goff_hp_ok: dangling post-commit link -> not ok", "HP_NO" in probe(HD))
+(HD / "post-commit").unlink()
+check("goff_hp_ok: relative path, a missing folder and a folder outside guards-off/git-hooks -> not ok", all("HP_NO" in probe(x) for x in (".githooks", str(HD) + "-missing", str(T))))
+(GS / "v1/guards-off.json").write_text(json.dumps({"v": 1, "since": "x", "halves": ["claude"]}))
+check("goff_hp_ok: with the claude half only the git folder is NOT excused", "HP_NO" in probe(HD))
+(GS / "v1/guards-off.json").unlink()
 # the fixture never touched the real home
 check("fixture HOME is under the temp folder", str(H).startswith(str(T)))
 print("\nFAILED:" if fails else "\nALL PASS", fails); sys.exit(1 if fails else 0)

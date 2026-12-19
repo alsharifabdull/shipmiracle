@@ -13,7 +13,7 @@ def _out(text=""):
     sys.stdout.write(text + "\n")
 
 
-PREF_FLAGS = {"lang": "prefs.lang", "folder": "paths.projects_dir", "autonomy": "prefs.autonomy", "awake": "prefs.keep_awake", "notify": "prefs.notify"}
+PREF_FLAGS = {"lang": "prefs.lang", "folder": "paths.projects_dir", "autonomy": "prefs.autonomy", "awake": "prefs.keep_awake", "notify": "prefs.notify", "hooks": "prefs.hooks"}
 
 
 def _given(a) -> dict:

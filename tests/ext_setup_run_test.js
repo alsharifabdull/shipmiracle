@@ -192,5 +192,9 @@ const clearNotice = () => { try { fs.unlinkSync(path.join(ST, 'project-notice.js
     const va = await ck.get(false), vb = await ck.get(false), vc = await ck.get(true);
     check('checker: a plain get is served from the cache (1 run), a forced get bypasses it (2nd run, fresh answer)', calls.length === 2 && va === vb && vc !== va && vc.rows[0].title === 'run 2', JSON.stringify([calls, va.rows[0].title, vc.rows[0].title]));
   }
+  // ---- after deactivate a late Setup run starts no poll (nothing is left running in a deactivated host)
+  ext.deactivate(); reset(); STATE['github'] = 'red'; await send({ type: 'setup', op: 'recheck' });
+  const c9 = checks(); await send({ type: 'setup', op: 'skip', id: 'github' }); await wait(500);
+  check('after deactivate a late Setup run (setupWatch) starts no poll: no further `shipm init --check` while the command is "running"', made.some(x => x.sent.length) && checks() === c9, JSON.stringify([checks() - c9, made.filter(x => x.sent.length).length]));
   console.log(fails ? `\nFAILED: ${fails}` : '\nALL PASS'); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

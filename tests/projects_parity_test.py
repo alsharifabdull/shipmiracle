@@ -48,24 +48,24 @@ def mk(i, fn):
 
 def f_basic(dev, base):
     for n in ("alpha", "Beta", "zeta", "ünï"):
-        (dev / n / ".git").mkdir(parents=True)
+        shipmiracle_isolation.mkgit(dev / n / ".git")
     (dev / "plainfile").write_text("x")
     (dev / "nogit").mkdir()
 def f_dot(dev, base):                       # narrowing 1: dot-named with .git
-    (dev / "a" / ".git").mkdir(parents=True); (dev / ".dot" / ".git").mkdir(parents=True); (dev / ".worktrees" / "a").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "a" / ".git"); shipmiracle_isolation.mkgit(dev / ".dot" / ".git"); (dev / ".worktrees" / "a").mkdir(parents=True)
 def f_nongit(dev, base):                    # narrowing 2: non-git folder with the workspace files (only sync-tools loop 1 took it)
     (dev / "x").mkdir(); (dev / "x" / "AGENTS.md").write_text("a"); (dev / "x" / ".claude").mkdir(); (dev / "x" / "docs").mkdir(); (dev / "x" / "docs" / "STATUS.md").write_text("s")
-    (dev / "g" / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "g" / ".git")
 def f_link(dev, base):                      # symlink to a repo outside, broken symlink, .git file
-    (base / "ext" / ".git").mkdir(parents=True); os.symlink(base / "ext", dev / "lnk"); os.symlink(base / "gone", dev / "broken")
-    (dev / "gf").mkdir(); (dev / "gf" / ".git").write_text("gitdir: /x/.git/worktrees/y\n")
+    shipmiracle_isolation.mkgit(base / "ext" / ".git"); os.symlink(base / "ext", dev / "lnk"); os.symlink(base / "gone", dev / "broken")
+    shipmiracle_isolation.mkgit(base / "gd"); (dev / "gf").mkdir(); (dev / "gf" / ".git").write_text("gitdir: %s\n" % (base / "gd"))
     (dev / "brokengit").mkdir(); os.symlink(base / "nowhere", dev / "brokengit" / ".git")
 def f_empty(dev, base): pass
 def f_many(dev, base):
     for i in range(40):
-        (dev / ("p%02d" % i) / ".git").mkdir(parents=True)
+        shipmiracle_isolation.mkgit(dev / ("p%02d" % i) / ".git")
     for n in ("B", "a", "_u", "-d", "A b"):
-        (dev / n / ".git").mkdir(parents=True)
+        shipmiracle_isolation.mkgit(dev / n / ".git")
 
 for i, (label, fn) in enumerate([("basic", f_basic), ("dot-named", f_dot), ("non-git", f_nongit), ("links", f_link), ("empty", f_empty), ("many", f_many)]):
     dev, base = mk(i, fn)
@@ -88,7 +88,7 @@ dev = TMP / "c3" / "dev"
 check("links: symlinked repo and .git file are listed; broken symlinks and a broken .git link are not",
       projects.names(dev) == ["gf", "lnk"], projects.names(dev))
 # alias: a second name (symlink) for a folder that is already listed is one project in the panel, in names() and in list_projects
-(TMP / "c3x").mkdir(); dev = TMP / "c3x" / "dev"; (dev / "ALJUF-Deploy" / ".git").mkdir(parents=True); os.symlink(dev / "ALJUF-Deploy", dev / "aljuf_deploy"); (dev / "other" / ".git").mkdir(parents=True)
+(TMP / "c3x").mkdir(); dev = TMP / "c3x" / "dev"; shipmiracle_isolation.mkgit(dev / "ALJUF-Deploy" / ".git"); os.symlink(dev / "ALJUF-Deploy", dev / "aljuf_deploy"); shipmiracle_isolation.mkgit(dev / "other" / ".git")
 check("alias: the panel (node data.js), names() and list_projects all list ALJUF-Deploy once and keep the real folder",
       sorted(node_names(dev, TMP / "c3x")) == projects.names(dev) == [p.name for p in projects.list_projects(dev)] == ["ALJUF-Deploy", "other"], (node_names(dev, TMP / "c3x"), projects.names(dev)))
 check("missing folder: all of them give an empty list",
@@ -115,8 +115,8 @@ def mk_eng(label, fn):
     base = TMP / label; dev = base / "dev"; dev.mkdir(parents=True); fn(dev, base); return dev, base
 
 def e_default(dev, base):       # the public install: the clone ~/Developer/shipmiracle is a child of the projects folder
-    (dev / "shipmiracle" / ".git").mkdir(parents=True); _engine_files(dev / "shipmiracle")
-    (dev / "mine" / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "shipmiracle" / ".git"); _engine_files(dev / "shipmiracle")
+    shipmiracle_isolation.mkgit(dev / "mine" / ".git")
 dev, base = mk_eng("e1", e_default)
 a, b, c = _both(dev, base)
 check("engine: ~/Developer/shipmiracle (looks like the engine) is hidden by names(), list_projects and the panel", a == ["mine"] and sorted(b) == a and c == a, (a, b, c))
@@ -126,13 +126,13 @@ a, b, c = _both(dev, base, _cfg(base, **{"projects.show_engine": False}))
 check("engine: projects.show_engine=false hides it on both sides", a == ["mine"] and sorted(b) == a, (a, b))
 
 def e_user_named(dev, base):    # a user's own project called shipmiracle that is NOT the engine stays a card
-    (dev / "shipmiracle" / ".git").mkdir(parents=True); (dev / "other" / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "shipmiracle" / ".git"); shipmiracle_isolation.mkgit(dev / "other" / ".git")
 dev, base = mk_eng("e2", e_user_named)
 a, b, c = _both(dev, base)
 check("engine: a folder called shipmiracle that is not the engine is still a project", a == ["other", "shipmiracle"] and sorted(b) == a, (a, b))
 
 def e_cfg(dev, base):           # engine.dir in the config names any folder; a symlink alias of it is the same folder; a 'workspace'-role project elsewhere stays
-    (dev / "eng" / ".git").mkdir(parents=True); os.symlink(dev / "eng", dev / "eng-link"); (dev / "mine-ws" / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "eng" / ".git"); os.symlink(dev / "eng", dev / "eng-link"); shipmiracle_isolation.mkgit(dev / "mine-ws" / ".git")
 dev, base = mk_eng("e3", e_cfg)
 a, b, c = _both(dev, base, _cfg(base, **{"engine.dir": str(dev / "eng")}))
 check("engine: config engine.dir hides that folder and its symlink alias; another folder stays", a == ["mine-ws"] and sorted(b) == a and c == a, (a, b, c))
@@ -142,7 +142,7 @@ a, b, c = _both(dev, base, _cfg(base, **{"engine.dir": str(dev / "eng"), "projec
 check("engine: show_engine=true shows the folder and (as before) its alias is not a second card", a == ["eng", "mine-ws"] and sorted(b) == a, (a, b))
 
 def e_ws(dev, base):            # the Python workspace (SHIPMIRACLE_WS) / the panel's SHIPMIRACLE_EXT_WS
-    (dev / "wsfolder" / ".git").mkdir(parents=True); (dev / "p" / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(dev / "wsfolder" / ".git"); shipmiracle_isolation.mkgit(dev / "p" / ".git")
 dev, base = mk_eng("e4", e_ws)
 a, b, c = _both(dev, base, ws=dev / "wsfolder")
 check("engine: the running workspace folder is hidden on both sides", a == ["p"] and sorted(b) == a and c == a, (a, b, c))

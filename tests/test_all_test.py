@@ -46,6 +46,11 @@ open(os.path.join(d3, "c_test.py"), "w").write("raise SystemExit(3)\n")
 code, out = run(d3)
 check("non-zero exit with no FAIL line counts as 1 failure", code == 1 and "c_test.py: 0 passed, 1 failed (exit 3" in out, out)
 
+d3b = tempfile.mkdtemp()
+open(os.path.join(d3b, "q_test.py"), "w").write("print('PASS a')\nprint('FAIL one')\nprint('FAIL two')\nprint('FAIL (2 failed)')\nraise SystemExit(1)\n")
+code, out = run(d3b)
+check("a closing 'FAIL (N failed)' summary line is not counted as another failure", code == 1 and "q_test.py: 1 passed, 2 failed" in out, out)
+
 # a suite that cannot start because TMPDIR is outside the fixed temp roots is a loud failure with a reason, never a silent "passed 0, failed 0"
 import shutil
 vt = tempfile.mkdtemp(dir="/var/tmp")        # /var/tmp is not one of the fixed roots (/tmp, /var/folders)

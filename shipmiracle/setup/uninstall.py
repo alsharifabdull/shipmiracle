@@ -9,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .. import ShipmiracleError, NotFound, SafetyError, UsageError, agents, config, paths, registry, settings_sync, state
+from .. import ShipmiracleError, NotFound, SafetyError, UsageError, agents, config, guardsoff, paths, registry, settings_sync, state
 from . import call, guard_home, manifest
 from .run import Paused
 
@@ -40,7 +40,7 @@ def validate(s):
     elif a in ("file_write", "symlink", "mkdir", "launchd", "systemd", "config_set", "vscode_ext", "agents_install"):
         from . import rows
         norm = os.path.normpath
-        plists = {norm(str(rows._plist(lab))): lab for _short, lab in rows.LAUNCHD}
+        plists = {norm(str(rows._plist(lab))): lab for _short, lab in rows.LAUNCHD + rows.LAUNCHD_OPTIONAL}
         units = {norm(str(u)) for u in rows._unit_paths()}
         timer_unit = norm(str(rows.timer.unit_path(".timer")))
         p = s.get("path")
@@ -222,6 +222,12 @@ def _go(apply, purge, say, st):
     if apply:
         manifest.reconcile()
     steps = sorted(manifest.load()["steps"], key=lambda s: -s.get("id", 0))
+    goff = guardsoff.read()
+    if goff is not None:
+        say("Guards are OFF on purpose (guards-off marker, since %s, halves: %s). The gate hooks, deny rules and git hook folders were removed or moved by guards-off, not by shipm init:" % (
+            goff.get("since") or "?", ", ".join(goff["halves"]) or "-"))
+        say("this uninstall does not claim, restore or change any of that. To put the guards back first, run:  %s on" % (paths.workspace_dir() / "ops" / "guards-off" / "guards-off"))
+        say("")
     say("shipm uninstall: %s (%d recorded step(s), newest first)" % ("APPLY" if apply else "dry run, nothing changes", len(steps)))
     skipped = 0
     for s in steps:
@@ -232,6 +238,8 @@ def _go(apply, purge, say, st):
             say("  SKIPPED   %s: manifest entry refused: %s" % (label, whyv))
             continue
         what, why = decide(s)
+        if goff is not None and what == "gone" and s.get("action") == "settings_sync" and why == "no Shipmiracle entry is left in it":
+            why = "its hooks were removed by guards-off, not by init; nothing for init to reverse"
         if what == "skip":
             skipped += 1
             say("  SKIPPED   %s: %s" % (label, why))
@@ -266,7 +274,12 @@ def _go(apply, purge, say, st):
             pass
     say("")
     say("Not touched on purpose: your project folders and repos, any other tool's config folder, everything in ~/.claude that is not Shipmiracle's, your GitHub and Claude logins, Homebrew packages.")
-    say("The engine clone stays. To delete it yourself when you are done:  rm -rf %s" % paths.workspace_dir())
+    if goff is not None:
+        say("The engine clone stays. Guards are OFF: run  %s on  FIRST, before you delete the engine clone. Every project's core.hooksPath points at hook folders made for this engine; "
+            "deleting it first leaves them pointing at missing files and post-commit (auto-push) stops silently." % (paths.workspace_dir() / "ops" / "guards-off" / "guards-off"))
+        say("Only after that, to delete the engine clone yourself:  rm -rf %s" % paths.workspace_dir())
+    else:
+        say("The engine clone stays. To delete it yourself when you are done:  rm -rf %s" % paths.workspace_dir())
     if apply and purge:
         if left:
             say("PURGE not done: %d step(s) were skipped, so the record is kept. Fix them, run `shipm uninstall --apply` again, then --purge." % len(left))

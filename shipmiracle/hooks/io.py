@@ -38,6 +38,29 @@ def handback(prompt) -> bool:
     return bool(_ENVELOPE.search(p[:200]))
 
 
+def owner_text(prompt):
+    """The owner's own typed words, or None when the prompt cannot be them (slim guard T3a; the same function is copied into the gate, flow.py and flow-gate.sh, kept equal by
+    tests/owner_words_test.py and the shared corpus tests/fixtures/owner_words.json).
+    None: not text, empty, a slash command or panel text, a subagent hand-back, longer than 200000 characters, or ANY tag-like token anywhere (`<name`, `</name`, `< name`;
+    zero-width and control characters are dropped and NFKC applied first, so a zero-width character inside a tag name or fullwidth brackets still count). No "strip the
+    wrapper and keep the rest": a relayed body can fake its own closing tag. Otherwise the text with fenced code (closed or open to the end), lines starting with `>` and
+    quoted strings ("..." '...' curly quotes) removed and whitespace collapsed (may be empty: the owner wrote only quoted material)."""
+    import re, unicodedata
+    if not isinstance(prompt, str) or len(prompt) > 200000:
+        return None
+    s = unicodedata.normalize("NFKC", prompt)
+    s = "".join(ch for ch in s if ch in "\n\r\t" or unicodedata.category(ch) not in ("Cf", "Cc"))
+    h = s.lstrip()[:400].lower().replace("_", "-")
+    if not h or h.startswith(("/", "[panel] ", "[subagent hand-back]")):
+        return None
+    if re.search(r"<\s*/?\s*[a-z_]", s, re.I):
+        return None
+    s = re.sub(r"(```|~~~).*?(\1|$)", " ", s, flags=re.S)
+    s = "\n".join(l for l in s.split("\n") if not l.lstrip().startswith(">"))
+    s = re.sub(r"(?<!\w)\"[^\"\n]*\"(?!\w)|(?<!\w)'[^'\n]*'(?!\w)|“[^”\n]*”|‘[^’\n]*’", " ", s)
+    return " ".join(s.split())
+
+
 _STATE_OVERRIDE = None          # in-process only (the shadow child); never read from the environment
 
 

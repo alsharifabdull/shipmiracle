@@ -54,7 +54,7 @@ _EVENT = re.compile(r"[A-Za-z]{3,30}")
 
 
 _WRAP_RE = re.compile(r"/bin/sh -c '" + re.escape(spec.WRAPPER_BODY).replace("PYCPFX", r"[A-Za-z0-9/._$-]+") + "' " + re.escape(spec.WRAPPER_NAME)
-                      + r" (\S+) ([A-Za-z]{3,30})((?: --slow)?)")
+                      + r" (\S+) ([A-Za-z]{3,30})((?: --slow| --helpers)?)")
 
 
 def _is_hook_path(tok, name, roots, home, any_root=False):
@@ -73,7 +73,7 @@ def _expanded(tok, home):
 def owned_script(cmd, ws=None, home=None, any_root=False):
     """The (expanded) script path of a command Shipmiracle itself registered, else None: (1) exactly one word, <workspace>/hooks/<known legacy script> (the 17 script
     entries, plan-capture, context-nudge); (2) the dispatcher in its two forms: the fail-open wrapper (spec.dispatcher_command) and the plain
-    [/usr/bin/python3 -I -S -X pycache_prefix=<dir>] <workspace>/hooks/shipm-hook <Event> [--slow] of before the wrapper. A foreign hook that merely
+    [/usr/bin/python3 -I -S -X pycache_prefix=<dir>] <workspace>/hooks/shipm-hook <Event> [--slow|--helpers] of before the wrapper. A foreign hook that merely
     mentions a path under <workspace>/hooks/ (an argument, another script, another wrapper) is NOT owned and stays through `shipm sync`.
     any_root=True accepts any folder in place of the workspace (the repair path: a registration whose workspace is gone or temporary)."""
     if not isinstance(cmd, str):
@@ -100,7 +100,7 @@ def owned_script(cmd, ws=None, home=None, any_root=False):
             i += 2
     rest = w[i:]
     if (1 < len(rest) <= 3 and _is_hook_path(rest[0], "shipm-hook", roots, home, any_root) and _EVENT.fullmatch(rest[1]) is not None
-            and (len(rest) == 2 or rest[2] == "--slow")):
+            and (len(rest) == 2 or rest[2] in ("--slow", "--helpers"))):
         return _expanded(rest[0], home)
     return None
 
@@ -113,7 +113,7 @@ def dispatcher_parts(cmd):
     """(event, slow) of an `shipm-hook <Event> [--slow]` command in either form, else None (no ownership check: use is_owned for that)."""
     m = _WRAP_RE.fullmatch(cmd) if isinstance(cmd, str) else None
     if m:
-        return m.group(2), bool(m.group(3))
+        return m.group(2), m.group(3) == " --slow"
     w = cmd.split() if isinstance(cmd, str) else []
     for i, x in enumerate(w):
         if os.path.basename(x.strip("\"'")) == "shipm-hook" and i + 1 < len(w):

@@ -38,7 +38,7 @@ class World:
         self.T = p.T; self.DEV = p.DEV
         self.P = p.P
         for n in ("other", "third", "kiosk", "hub"):
-            (p.DEV / n / ".git").mkdir(parents=True)
+            (p.DEV / n / ".git").mkdir(parents=True); (p.DEV / n / ".git" / "HEAD").write_text("ref: refs/heads/main\n")      # a real repo for the listing rule
         self.B = p.DEV / "other"; self.C = p.DEV / "third"; self.K = p.DEV / "kiosk"; self.HUB = p.DEV / "hub"
         for rel, txt in (("src/a.py", "print(1)\n"), (".env", "KEY=1\n"), ("notes.md", "n\n"), ("server.pem", PRIV), (".env.example", "KEY=\n")):
             f = self.B / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(txt)

@@ -198,7 +198,7 @@ def mkproj(name, settings=None, git=True):
     d = DEV / name
     (d / ".claude").mkdir(parents=True, exist_ok=True)
     if git:
-        (d / ".git").mkdir(exist_ok=True)
+        (d / ".git").mkdir(exist_ok=True); (d / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (d / "AGENTS.md").write_text("x")
     (d / ".claude" / "settings.json").write_text(json.dumps(settings if settings is not None else TEMPLATE, indent=2) + "\n")
     os.chmod(d / ".claude" / "settings.json", 0o644)

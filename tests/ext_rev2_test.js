@@ -8,7 +8,7 @@ let fails = 0, n = 0; const check = (name, c, info = '') => { n++; console.log((
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shipmiracle-r2-'));
 const ST = path.join(tmp, 'state'), WSD = path.join(tmp, 'ws'), PROJ = path.join(tmp, 'Dev', 'demo'), ASKD = path.join(tmp, 'Dev', 'ask');
 for (const d of [ST, path.join(WSD, 'config'), PROJ, ASKD]) fs.mkdirSync(d, { recursive: true });
-Object.assign(process.env, { SHIPMIRACLE_TEST: '1', SHIPMIRACLE_EXT_STATE: ST, SHIPMIRACLE_EXT_WS: WSD, SHIPMIRACLE_EXT_DEV: path.join(tmp, 'Dev'), SHIPMIRACLE_DIAG_DIR: path.join(tmp, 'diag'), SHIPMIRACLE_HEAL_MS: '99999999' });
+Object.assign(process.env, { SHIPMIRACLE_TEST: '1', SHIPMIRACLE_EXT_STATE: ST, SHIPMIRACLE_EXT_WS: WSD, SHIPMIRACLE_EXT_DEV: path.join(tmp, 'Dev'), SHIPMIRACLE_DIAG_DIR: path.join(tmp, 'diag'), SHIPMIRACLE_HEAL_MS: '99999999999' });
 const execs = [], terms = [], sent = [];
 const base = { name: 'demo', dir: PROJ, stack: 'web', state: 'idle', agents: [], tokens: {}, ideas: { open: [], evaluated: [], done: 0, dropped: 0 }, held: false, level: 'strict', cr: [{ id: 'CR-012', status: 'queued', title: 'a' }, { id: 'CR-013', status: 'open', title: 'b' }], playbook: { type: 'software', autopilot: 'guided', level: 'strict', trusted: true, valid: true }, autopilot: null };
 const askP = (o = {}) => ({ name: 'ask', dir: ASKD, stack: 'notes', state: 'idle', agents: [], tokens: {}, ideas: { open: [], evaluated: [], done: 0, dropped: 0 }, held: false, ask: { inbox: true, questions_today: 0, limit: 20, notes: 0, last: null, ...o } });
@@ -34,11 +34,21 @@ Module._load = function (req, parent, ...r) {
   if (req === 'child_process') return { execFile: (cmd, args, o, cb) => { execs.push([cmd, args]); (cb || o)(null, '', ''); return {}; } };
   if (req === './data') return { collect: async () => DATA };
   return real.call(this, req, parent, ...r); };
+// Timer book (0.1.4): every setTimeout / setInterval the extension starts is recorded with its delay until it fires or is cleared, so the test can prove the heal delays honour the test knob and that dispose leaves no long timer behind.
+const liveT = new Map(), seenDelays = [], oST = global.setTimeout, oCT = global.clearTimeout, oSI = global.setInterval, oCI = global.clearInterval;
+global.setTimeout = (fn, ms, ...a) => { const h = oST(() => { liveT.delete(h); fn(...a); }, ms); liveT.set(h, { ms, kind: 'timeout' }); seenDelays.push(ms); return h; };
+global.clearTimeout = h => { liveT.delete(h); return oCT(h); };
+global.setInterval = (fn, ms, ...a) => { const h = oSI(fn, ms, ...a); liveT.set(h, { ms, kind: 'interval' }); return h; };
+global.clearInterval = h => { liveT.delete(h); return oCI(h); };
+const longLive = () => [...liveT.values()].filter(x => x.kind === 'interval' || x.ms >= 3000);       // within() races (1.2 s, 2.5 s) end by themselves and are not the extension's own timers
+const rejections = []; process.on('unhandledRejection', e => rejections.push(e));
 const ext = require(path.join(__dirname, '../vscode-ext/shipmiracle-panel/extension.js'));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const notice = () => { try { return JSON.parse(fs.readFileSync(path.join(ST, 'project-notice.json'), 'utf8')).text; } catch (e) { return null; } };
 (async () => {
-  ext.activate({ subscriptions: [], globalState: { get() {}, update() {} } }); await wait(300);
+  const ctx = { subscriptions: [], globalState: { get() {}, update() {} } };
+  ext.activate(ctx); await wait(300);
+  check('heal delays honour the test knob (SHIPMIRACLE_HEAL_MS=99999999999, above the 32-bit timer limit): no 5 s / 15 s background heal timer is started, the delays are the knob value capped at 2147483647 (a larger value would fire after 1 ms in Node) (0.1.4 fix 3)', !seenDelays.includes(5000) && !seenDelays.includes(15000) && seenDelays.filter(d => d === 2147483647).length === 2 && seenDelays.every(d => !(d > 2147483647)), JSON.stringify(seenDelays.filter(d => d >= 3000)));
   let handler; const view = { webview: { options: {}, set html(x) {}, get html() { return ''; }, onDidReceiveMessage: f => { handler = f; return { dispose() {} }; } }, visible: true, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: () => ({ dispose() {} }) };
   module.provider.resolveWebviewView(view); await wait(400);
   const reset = (o, supported = false, extra = []) => { PS.length = 0; PS.push({ ...base, ...o }, ...extra); DATA.autopilot = { until_disabled_supported: supported }; terms.length = 0; sent.length = 0; execs.length = 0; try { fs.unlinkSync(path.join(ST, 'project-notice.json')); } catch (e) { /* none */ } };
@@ -99,5 +109,38 @@ const notice = () => { try { return JSON.parse(fs.readFileSync(path.join(ST, 'pr
   askData(true); await send({ type: 'ask', op: 'type', q: 'hi', model: 'gpt-9; rm' }); check('Ask with an unknown model: no --model is typed (the CLI default applies)', sent.length === 1 && !/--model/.test(sent[0].text));
   askData(false); await send({ type: 'ask', op: 'type', q: 'hi', model: 'sonnet' }); check('Ask when the CLI has no --model yet: the model is ignored, the plain command is typed', sent.length === 1 && !/--model/.test(sent[0].text) && sent[0].text === C.joinCmds([ASK.inboxArgv(SHIPM, 'hi')]));
   check('inboxArgv: model must be opus, sonnet or haiku', (() => { try { ASK.inboxArgv('/a', 'q', 'gpt'); return false; } catch (e) { return true; } })() && ASK.inboxArgv('/a', 'q', 'haiku').join(' ') === '/a ask --inbox --model haiku q' && ASK.inboxArgv('/a', 'q').join(' ') === '/a ask --inbox q');
+  // ---- 0.1.4 panel fixes
+  // (a) a message whose handler throws is caught and traced: no unhandled rejection from ideaAction / relaunch / healthAction
+  reset(); const boom = () => { throw new Error('boom'); };
+  await send({ type: 'idea', get op() { return boom(); } }); await send({ type: 'relaunch', get project() { return boom(); } }); await send({ type: 'health', get op() { return boom(); } }); await wait(200);
+  check('a throwing idea / relaunch / health message leaves no unhandled promise rejection (each has a .catch)', rejections.length === 0, String(rejections[0] && rejections[0].message));
+  // (b) the /rename chat name is checked against CHAT_NAME_OK: a project name with a space or a shell character is never typed into a chat
+  terms.length = 0; sent.length = 0; PS.length = 0;
+  for (const nm of ['bad name;x', 'okproj']) { PS.push({ ...base, name: nm, state: 'calm', dir: path.join(tmp, 'Dev', nm) }); terms.push(term({ name: nm + ' · Claude' })); }
+  await send({ type: 'rview', op: 'retry' }); await wait(300);
+  { const renames = sent.filter(x => /^\/rename /.test(x.text)).map(x => x.text);
+    check('/rename is typed for a plain project name and NOT for one that fails CHAT_NAME_OK (space, ;)', renames.length === 1 && renames[0] === '/rename okproj', JSON.stringify(renames)); }
+  // (c) a notice file is written to a temp file in the same folder and renamed over the target (a reader never sees half a file)
+  { reset(cap(), false); const writes = [], renames = [], oW = fs.writeFileSync, oR = fs.renameSync;
+    fs.writeFileSync = function (f, ...r) { writes.push(String(f)); return oW.call(this, f, ...r); }; fs.renameSync = function (a, b, ...r) { renames.push([String(a), String(b)]); return oR.call(this, a, b, ...r); };
+    try { await send({ type: 'act', act: 'cverb', verb: 'resume', project: 'demo' }); } finally { fs.writeFileSync = oW; fs.renameSync = oR; }
+    const target = path.join(ST, 'project-notice.json'), hit = renames.find(r => r[1] === target);
+    check('the project notice is written atomically: temp file in the same folder, then rename onto project-notice.json; the target is never opened for writing directly', !!hit && path.dirname(hit[0]) === ST && writes.includes(hit[0]) && !writes.includes(target) && fs.readdirSync(ST).every(f => !f.endsWith('.tmp')) && /does not support this yet/.test(notice() || ''), JSON.stringify({ renames, writes: writes.filter(w => w.startsWith(ST)) })); }
+  // (c2) stale temp files (older than an hour) left by a crashed write are removed on the next write; a fresh one (another writer's) stays
+  { const stale = path.join(ST, '.project-notice.json.999.abcdef.tmp'), fresh = path.join(ST, '.project-notice.json.998.fedcba.tmp'), other = path.join(ST, '.keep-me.tmp');
+    for (const f of [stale, fresh, other]) fs.writeFileSync(f, 'x'); const old = new Date(Date.now() - 2 * 3600e3); fs.utimesSync(stale, old, old); fs.utimesSync(other, old, old);
+    reset(cap(), false); await send({ type: 'act', act: 'cverb', verb: 'resume', project: 'demo' });
+    check('atomicWrite removes its own stale .project-notice.json.*.tmp (older than 1 h) on the next write; a fresh one and an unrelated old .tmp stay', !fs.existsSync(stale) && fs.existsSync(fresh) && fs.existsSync(other), JSON.stringify(fs.readdirSync(ST)));
+    for (const f of [fresh, other]) fs.unlinkSync(f); }
+  // (d) disposing the subscriptions (what VS Code does on deactivate) stops every interval and long timer
+  reset(); await send({ type: 'safe', project: 'demo', to: 'warn' });
+  check('before dispose the extension has live timers (the 20 s refresh interval, the heal timers, the Waiting-for-you poll)', longLive().length >= 4 && longLive().some(x => x.kind === 'interval' && x.ms === 3000), JSON.stringify(longLive()));
+  for (const d of ctx.subscriptions) { try { d.dispose(); } catch (e) { /* a stand-in disposable */ } }
+  ext.deactivate();
+  check('after dispose + deactivate no interval and no timer of 3 s or more is left running', longLive().length === 0, JSON.stringify(longLive()));
+  await send({ type: 'rview', op: 'retry' }); await wait(100);
+  check('after dispose a late message starts no new long timer (nothing fires into a disposed panel)', longLive().length === 0, JSON.stringify(longLive()));
+  reset({}, true); await send({ ...good });      // a charter start types its line and waits for the owner in the terminal: that starts the 3 s Waiting-for-you poll
+  check('after dispose a late Waiting-for-you poll (waitPoll) starts no interval', sent.length === 1 && longLive().length === 0, JSON.stringify([sent.length, longLive()]));
   console.log(fails ? `\nFAILED: ${fails} of ${n}` : `\nALL PASS (${n})`); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

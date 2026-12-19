@@ -67,6 +67,14 @@ const PROCX = require('./procx'), HOSTX = require('./hostx');
 const within = (promise, ms) => Promise.race([Promise.resolve(promise), new Promise(r => setTimeout(() => r(undefined), ms))]);
 const proc = PROCX.make({ projectOfPath, within });
 const cwdOfPid = pid => proc.cwdOfPid(pid);
+// A state file other readers poll (the notices) is written to a temp file in the SAME folder and renamed over the target: a reader sees the old or the new text, never half of it.
+function atomicWrite(file, text) {
+  const dir = path.dirname(file), mine = '.' + path.basename(file) + '.';
+  try { for (const f of fs.readdirSync(dir)) if (f.startsWith(mine) && f.endsWith('.tmp')) { const q = path.join(dir, f); try { if (Date.now() - fs.statSync(q).mtimeMs > 3600e3) fs.unlinkSync(q); } catch (e1) { /* gone already */ } } } catch (e0) { /* the folder is read again below */ }      // a crashed earlier write leaves its temp file: remove this file's own stale ones (older than an hour)
+  const tmp = path.join(path.dirname(file), '.' + path.basename(file) + '.' + process.pid + '.' + Math.random().toString(36).slice(2, 8) + '.tmp');
+  try { fs.writeFileSync(tmp, text, { mode: 0o600 }); fs.renameSync(tmp, file); }
+  catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* no temp left */ } throw e; }
+}
 const trace = msg => { try { fs.mkdirSync(DIAG, { recursive: true }); const f = path.join(DIAG, 'panel-trace.log'); try { if (fs.statSync(f).size > 100000) fs.writeFileSync(f, ''); } catch (e0) { /* no file yet */ } fs.appendFileSync(f, new Date().toISOString().slice(11, 23) + ' ' + msg + '\n'); } catch (err) { /* diagnostics only */ } };
 async function activeProject() { try { return await within(activeProjectRaw(), 2500) || ''; } catch (e) { return ''; } }
 // ---- Chat health -------------------------------------------------------------------------------------------------------------
@@ -199,8 +207,14 @@ function refreshUsage(cachedAt) {
   });
 }
 
+let cleanup = null;      // set by activate(): stops every timer and interval; run by deactivate() and when the subscriptions are disposed
 function activate(ctx) {
   trace('activate start');
+  // Every timer of this extension goes through later(): deactivate (or the subscriptions being disposed) clears the ones still pending, so nothing fires into a disposed panel.
+  const laters = new Set();
+  let down = false;       // set by cleanup: a late caller (an answer arriving after deactivate) schedules nothing
+  const later = (fn, ms) => { if (down) return null; const t = setTimeout(() => { laters.delete(t); fn(); }, ms); laters.add(t); return t; };
+  const clearLater = t => { if (t) { clearTimeout(t); laters.delete(t); } };
   const known = n => data.projects.find(p => p.name === n);
   const label = p => p.special === 'ideas' ? 'Inbox (not sure yet)' : p.name;
   async function ideaAction(m) {
@@ -269,7 +283,7 @@ function activate(ctx) {
     const p = known(name); if (!p || !p.unread) return;                                   // only a project that is marked, and only a name from this side's own data
     const t = Date.now(); if (t - (lastSeenCall.get(name) || 0) < 400) return; lastSeenCall.set(name, t);
     p.unread = '';
-    try { execFile(path.join(WS, 'bin', 'shipm'), ['project', 'seen', name], { timeout: 8000, env: process.env }, err => { if (err) trace('seen failed: ' + String(err.message).slice(0, 120)); setTimeout(refresh, 300); }); } catch (e) { trace('seen crashed'); }
+    try { execFile(path.join(WS, 'bin', 'shipm'), ['project', 'seen', name], { timeout: 8000, env: process.env }, err => { if (err) trace('seen failed: ' + String(err.message).slice(0, 120)); later(refresh, 300); }); } catch (e) { trace('seen crashed'); }
     if (view) render();
   }
   onChatOpened = name => markSeen(name);
@@ -310,7 +324,7 @@ function activate(ctx) {
   const runWatch = args => new Promise(res => execFile(PY3, [WATCH, ...args], { timeout: 120000 }, (err, out) => res({ ok: !err, out: String(out || '').trim() })));
   const NOTICE = path.join(STATE, 'health-notice.json');
   // The notice stays in the Health tab until dismissed (a pop-up vanishes while you read). A running fix writes busy:true with its steps so far.
-  const writeNotice = (text, extra) => { if (leakBlock()) return; try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(NOTICE, JSON.stringify({ ts: Date.now(), text, ...(extra || {}) })); } catch (err) { /* ignore */ } refresh(); };
+  const writeNotice = (text, extra) => { if (leakBlock()) return; try { fs.mkdirSync(STATE, { recursive: true }); atomicWrite(NOTICE, JSON.stringify({ ts: Date.now(), text, ...(extra || {}) })); } catch (err) { /* ignore */ } refresh(); };
   const notice = text => writeNotice(text);
   // ---- Health closed loop: bin/shipm-watch owns the contract (can / act / verify / contract, JSON); only this file can reach the chat terminals, so it runs the chain.
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -418,7 +432,7 @@ function activate(ctx) {
     } catch (err) {
       trace('fix failed: ' + (err && err.stack || err));
       writeNotice(`Not fixed: ${title}. The fix stopped on an error (${clean(err && err.message || err, 120)}). Ran: ${steps.join('; ') || 'nothing'}.`, { id, busy: false, steps });
-    } finally { fixing = null; setTimeout(refresh, 300); }
+    } finally { fixing = null; later(refresh, 300); }
   }
   async function healthAction(m) {                          // Health tab buttons: whitelist, the item is re-read from health.json, nothing comes from the page except op + id
     if (leakBlock()) return;
@@ -435,7 +449,7 @@ function activate(ctx) {
   }
   // ---- New project and team-flow level, from the panel. Every value is validated here; nothing comes from the page unchecked, no shell string.
   const PNOTICE = path.join(STATE, 'project-notice.json'), CREATING = path.join(STATE, 'project-creating.json');
-  const pnotice = text => { if (leakBlock()) return; try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(PNOTICE, JSON.stringify({ ts: Date.now(), text })); } catch (err) { /* ignore */ } refresh(); };
+  const pnotice = text => { if (leakBlock()) return; try { fs.mkdirSync(STATE, { recursive: true }); atomicWrite(PNOTICE, JSON.stringify({ ts: Date.now(), text })); } catch (err) { /* ignore */ } refresh(); };
   chatNotify = pnotice;
   const lastLine = (s, fallback) => (String(s || '').split('\n').map(x => x.trim()).filter(Boolean).pop() || fallback).slice(0, 200);
   const KINDS = ['web', 'ios', 'python', 'api', 'home', 'notes', 'other'];
@@ -451,18 +465,18 @@ function activate(ctx) {
     const dir = path.join(DEV, name);
     if (fs.existsSync(dir)) { pnotice('Not created: ' + name + ' already exists.'); return; }
     creatingNow = true;
-    try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(CREATING, JSON.stringify({ name, ts: Date.now() })); } catch (err) { /* the row is a courtesy */ }
+    try { fs.mkdirSync(STATE, { recursive: true }); atomicWrite(CREATING, JSON.stringify({ name, ts: Date.now() })); } catch (err) { /* the row is a courtesy */ }
     refresh();
     const env = { ...process.env, PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(':') };
     const argv = [path.join(WS, 'bin', 'new-project'), name, '--type', kind, ...(about ? ['--about', about] : []), '--no-open'];
     const r = await new Promise(res => { try { execFile('/bin/bash', argv, { timeout: 180000, maxBuffer: 1 << 20, env }, (err, out, errout) => res({ err, errout })); } catch (err) { res({ err, errout: String(err && err.message) }); } });
     creatingNow = false;
     try { fs.unlinkSync(CREATING); } catch (err) { /* none */ }
-    if (r.err && r.err.killed) { trace('newproject: stopped after the timeout'); pnotice(`Stopped after 3 minutes; ${shownPath(path.join(DEV, name))} may be half-created: finish with bin/new-project ${name} in a terminal.`); setTimeout(refresh, 800); return; }
+    if (r.err && r.err.killed) { trace('newproject: stopped after the timeout'); pnotice(`Stopped after 3 minutes; ${shownPath(path.join(DEV, name))} may be half-created: finish with bin/new-project ${name} in a terminal.`); later(refresh, 800); return; }
     if (r.err && r.err.code !== 3) { trace('newproject failed: ' + lastLine(r.errout, r.err.message)); pnotice('Not created: ' + lastLine(r.errout, r.err.message || 'failed')); return; }
     const card = ' Its card is below: click it to open the chat.';      // nothing opens by itself: no terminal, no pop-up, no focus change
     pnotice(r.err ? `Created ${name} (GitHub not set up: ${lastLine(r.errout, 'see bin/new-project in a terminal')}).${card}` : `Created ${name}.${card}`);      // exit 3 = the project is complete, only GitHub is missing
-    setTimeout(refresh, 800);
+    later(refresh, 800);
   }
   // Activate agent...: drafts in <project>/.claude/agents-drafts/*.md and untrusted project agents; the owner picks one, `shipm agents activate` does the work.
   const AGENT_NAME = /^[a-z][a-z0-9-]{0,63}$/, PRIVILEGED_ROLES = 'plan test review report'.split(' ');   // same set as shipmiracle/agents.py PRIVILEGED
@@ -504,7 +518,7 @@ function activate(ctx) {
     const r = await new Promise(res => { try { execFile(path.join(WS, 'bin', 'shipm'), ['agents', 'activate', p.name, name, '--confirm-role', role], { timeout: 30000, maxBuffer: 1 << 20, env }, (err, out, errout) => res({ err, out, errout })); } catch (err) { res({ err, out: '', errout: String(err && err.message) }); } });
     if (r.err) { trace('activate agent failed: ' + lastLine(r.errout, r.err.message)); pnotice('Agent not activated: ' + lastLine(r.errout || r.out, r.err.message || 'failed')); return; }
     pnotice(lastLine(r.out, `Activated ${name} in ${p.name}.`));
-    setTimeout(refresh, 800);
+    later(refresh, 800);
   }
   // ---- Panel v3 card buttons (primary + ⋯ menu + autopilot chip). The panel never writes the playbook, a charter or an approval: `shipm playbook set` needs the owner at /dev/tty
   // and a plan counts as approved only by the owner's words in the chat. So: plan -> open the plan and say so; setup / autopilot -> tell the owner the exact command (the in-panel
@@ -531,7 +545,7 @@ function activate(ctx) {
     if (act === 'start') {
       const cr = String(m.cr || '');
       if (!/^CR-\d{1,6}$/.test(cr) || !(p.cr || []).some(c => c.id === cr && c.status === 'queued')) { pnotice('Start not sent: ' + cr + ' is not queued.'); return; }
-      openChatWith(p.dir, p.name, `Pick up ${cr}: run shipm cr start ${cr}, then continue with its first stage.`, busy); setTimeout(refresh, 800); return;
+      openChatWith(p.dir, p.name, `Pick up ${cr}: run shipm cr start ${cr}, then continue with its first stage.`, busy); later(refresh, 800); return;
     }
     if (act === 'setup') { pnotice(`${p.name} has no playbook yet. In a terminal inside the project, type: shipm playbook set type <software|app|content|research|ops|notes>. The in-panel type picker comes in a later update.`); return; }
     if (act === 'ap') {
@@ -605,7 +619,7 @@ function activate(ctx) {
     return true;
   }
   let interviewPoll = null, waitTimer = null;
-  function waitPoll() { if (waitTimer) return; waitTimer = setInterval(() => { if (!apWaits.size) { clearInterval(waitTimer); waitTimer = null; return; } refresh(); }, 3000); }
+  function waitPoll() { if (down || waitTimer) return; waitTimer = setInterval(() => { if (!apWaits.size) { clearInterval(waitTimer); waitTimer = null; return; } refresh(); }, 3000); }
   function apWaitView(p) {                                                   // the "Waiting for you in the terminal" row: until the command's effect shows in the data, the terminal closes, or 10 minutes
     const w = apWaits.get(p.name); if (!w) return null;
     const ap = p.autopilot, lvl = p.playbook && p.playbook.autopilot;
@@ -624,6 +638,13 @@ function activate(ctx) {
     if (p.level === to) return;
     let cmds; try { cmds = CHARTER.safeArgv(shipmiracleBin(), p.name, to); } catch (err) { pnotice('No command opened: ' + err.message); return; }
     if (ownerTerminal(p, cmds, { kind: 'safe', run: false })) pnotice(STR.safe.typed.replace('{project}', p.name));
+  }
+  async function regAddAction(m) {                                         // "N folders not added": TYPE `shipm registry set NAME role project` (never run); the name must be one the data itself listed
+    if (leakBlock() || !m || typeof m !== 'object') return;
+    const name = typeof m.name === 'string' ? m.name : '', l = data && data.listing;
+    if (!l || !Array.isArray(l.notAdded) || !l.notAdded.includes(name)) { pnotice(STR.listing.stale); return; }
+    let cmds; try { cmds = CHARTER.registerArgv(shipmiracleBin(), name); } catch (err) { pnotice('No command opened: ' + err.message); return; }
+    if (ownerTerminal({ name: 'Shipmiracle', dir: DEV }, cmds, { kind: 'registry', run: false, title: 'Shipmiracle · add folder' })) pnotice(STR.listing.typed.replace('{cmd}', 'shipm registry set ' + name + ' role project'));
   }
   const untilB = new Map();                                                 // project -> ends of the last "I stop it" start: display memory only, Shipmiracle never reads it
   async function charterAction(m) {
@@ -786,7 +807,7 @@ function activate(ctx) {
   const setupSig = () => (setupState && !setupState.error ? (setupState.rows || []).map(r => r.id + ':' + r.state).join('|') : '');
   function setupStop() { setupWait = null; if (setupTimer) { clearInterval(setupTimer); setupTimer = null; } }
   const shellRunning = new Map();                                         // terminal -> the execution VS Code's shell integration says is running in it (start event); empty without shell integration
-  function setupWatch(term) { setupWait = { term, at: Date.now(), sig: setupSig(), ticks: 0, busy: false, exec: null }; if (!term.shellIntegration && !setupTimer) setupTimer = setInterval(() => { setupTick().catch(err => trace('setup poll failed: ' + (err && err.message))); }, SETUP_POLL_MS); }
+  function setupWatch(term) { if (down) return; setupWait = { term, at: Date.now(), sig: setupSig(), ticks: 0, busy: false, exec: null }; if (!term.shellIntegration && !setupTimer) setupTimer = setInterval(() => { setupTick().catch(err => trace('setup poll failed: ' + (err && err.message))); }, SETUP_POLL_MS); }
   function setupNotDone() { setupStop(); pnotice(STR.setup.notDone); }
   async function setupTick() {
     const w = setupWait; if (!w) { setupStop(); return; }
@@ -930,28 +951,29 @@ function activate(ctx) {
     if (!g.on || g.running) { guardMiss = 0; return; }
     if (++guardMiss < 2 || Date.now() - lastRevive < 300000) return;
     lastRevive = Date.now(); trace('watchdog: awake guard not running, loading it again');
-    execFile(PY3, [path.join(WS, 'bin', 'shipm-guard'), 'install'], () => setTimeout(refresh, 3000));
+    execFile(PY3, [path.join(WS, 'bin', 'shipm-guard'), 'install'], () => later(refresh, 3000));
   }
-  async function refresh() {
+  function refresh() { return refreshNow().catch(err => trace('refresh crashed: ' + (err && err.stack || err))); }      // never an unhandled rejection, whoever calls it
+  async function refreshNow() {
     if (busy) return; busy = true;
     trace('refresh: collecting');
     try { data = await collect(); trace('refresh: collected ' + data.projects.length + ' projects'); } catch (e) { console.error('Shipmiracle collect', e); trace('collect failed: ' + (e && e.stack || e)); } finally { busy = false; }
     guardWatchdog();
     if (autoSetup) setupRefresh(false);
-    refreshUsage(((data.plan || {}).claude || {}).cachedAt).then(ran => { if (ran) setTimeout(refresh, 1000); });
+    refreshUsage(((data.plan || {}).claude || {}).cachedAt).then(ran => { if (ran) later(refresh, 1000); }).catch(err => trace('usage refresh failed: ' + (err && err.message)));
     const ps = data.projects;
     for (const p of ps) p.handoff = handoffView(p);
     updateUnread(ps);
-    if (ps.some(p => p.mirror && p.mirror.status === 'asking') && !interviewPoll) interviewPoll = setTimeout(() => { interviewPoll = null; refresh(); }, 3000);     // the mirror follows the terminal: look again in 3 s while a question is open
+    if (ps.some(p => p.mirror && p.mirror.status === 'asking') && !interviewPoll) interviewPoll = later(() => { interviewPoll = null; refresh(); }, 3000);     // the mirror follows the terminal: look again in 3 s while a question is open
     for (const p of ps) p.apWait = apWaitView(p);
     for (const p of ps) p.untilB = !!(untilB.get(p.name) && p.autopilot && p.autopilot.charter && (p.autopilot.charter.ends || []).join(',') === untilB.get(p.name));
     for (const p of ps) { p.chatOpen = !!chatTab(p.name); p.chatStale = !!staleFlags[p.name]; p.chatOld = staleFlags[p.name] === 'old'; }
-    heal(false).then(changed => { if (changed && view) render(); });
+    heal(false).then(changed => { if (changed && view) render(); }).catch(err => trace('heal failed: ' + (err && err.message)));
     // Chats that VS Code restored (or that were open before) get their folder name once, via Claude's own /rename, only while
     // that chat is waiting at its prompt and is not the tab being typed in.
     for (const p of ps) {
       const t = chatTab(p.name);
-      if (t && !named.has(t) && (p.state === 'calm' || p.state === 'idle') && t !== vscode.window.activeTerminal) { named.add(t); if (!APPROVAL_WORD.test(p.name)) t.sendText('/rename ' + p.name); }
+      if (t && !named.has(t) && (p.state === 'calm' || p.state === 'idle') && t !== vscode.window.activeTerminal) { named.add(t); if (CHAT_NAME_OK(p.name) && !APPROVAL_WORD.test(p.name)) t.sendText('/rename ' + p.name); else if (!CHAT_NAME_OK(p.name)) trace('rename skipped: the project name is not a plain chat name'); }
     }
     for (const p of ps) p.active = p.name === activeName;      // last known highlight; refreshed below, never blocks the render
     const need = ps.filter(p => p.state === 'needs-input').length;
@@ -1003,7 +1025,7 @@ function activate(ctx) {
         if ((m.type === 'guard' || m.type === 'away') && leakBlock()) return;
         if (m.type === 'guard') {                                   // awake guard on/off button
           const ws = path.join(WS, 'bin', 'shipm-guard');
-          execFile(PY3, [ws, (data.guard || {}).on === false ? 'on' : 'off'], () => setTimeout(refresh, 400));
+          execFile(PY3, [ws, (data.guard || {}).on === false ? 'on' : 'off'], () => later(refresh, 400));
           return;
         }
         if (m.type === 'editing') { editing = !!m.on; editingAt = Date.now(); if (!editing && pendingRender && view) render(); return; }
@@ -1016,13 +1038,14 @@ function activate(ctx) {
         if (m.type === 'rview') { reportAction(m).catch(err => trace('report action crashed: ' + (err && err.message))); return; }
         if (m.type === 'ask') { askAction(m).catch(err => trace('ask action crashed: ' + (err && err.message))); return; }
         if (m.type === 'setup') { try { setupAction(m); } catch (err) { trace('setup action crashed: ' + (err && err.message)); } return; }
-        if (m.type === 'idea') { ideaAction(m); return; }
-        if (m.type === 'relaunch') { relaunch(m); return; }
+        if (m.type === 'idea') { ideaAction(m).catch(err => trace('idea action crashed: ' + (err && err.message))); return; }
+        if (m.type === 'relaunch') { relaunch(m).catch(err => trace('relaunch crashed: ' + (err && err.message))); return; }
         if (m.type === 'handoff') { handoffAction(m).catch(err => trace('handoff crashed: ' + (err && err.message))); return; }
-        if (m.type === 'health') { healthAction(m); return; }
+        if (m.type === 'health') { healthAction(m).catch(err => trace('health action crashed: ' + (err && err.message))); return; }
         if (m.type === 'newproject') { newProjectAction(m).catch(err => trace('newproject crashed: ' + (err && err.message))); return; }
         if (m.type === 'activateAgent') { activateAgentAction(m).catch(err => trace('activateAgent crashed: ' + (err && err.message))); return; }
         if (m.type === 'safe') { safeAction(m).catch(err => trace('safe crashed: ' + (err && err.message))); return; }
+        if (m.type === 'regadd') { regAddAction(m).catch(err => trace('regadd crashed: ' + (err && err.message))); return; }
         if (m.type === 'charter') { charterAction(m).catch(err => trace('charter crashed: ' + (err && err.message))); return; }
         if (m.type === 'act') { cardAction(m).catch(err => trace('card action crashed: ' + (err && err.message))); return; }
         if (m.type === 'cmd') { const c = { newProject: 'shipmiracle.newProject', check: 'shipmiracle.check' }[m.name]; if (c) vscode.commands.executeCommand(c); return; }   // the buttons that used to sit in the sidebar header
@@ -1036,17 +1059,17 @@ function activate(ctx) {
             const file = String(out || '').trim();
             if (err || !file) { vscode.window.showErrorMessage('Could not write the list of decisions taken while away.'); return; }
             vscode.workspace.openTextDocument(vscode.Uri.file(file)).then(doc => vscode.window.showTextDocument(doc, { preview: true }))
-              .then(() => execFile(PY3, [tool, 'review'], () => setTimeout(refresh, 400)), () => {});
+              .then(() => execFile(PY3, [tool, 'review'], () => later(refresh, 400)), () => {});
           });
           return;
         }
         if (m.type !== 'open' || !m.dir) return;
         const p = data.projects.find(x => x.dir === m.dir); if (!p) return;
         if (m.newWindow) openDir(p.dir, true);                    // ⌘-click: the whole project in its own window
-        else { openChat(p.dir, p.name); setTimeout(refresh, 800); }
+        else { openChat(p.dir, p.name); later(refresh, 800); }
       });
       v.onDidChangeVisibility(() => v.visible && refresh());
-      v.onDidDispose(() => { view = null; });
+      v.onDidDispose(() => { view = null; clearLater(hl); hl = null; clearLater(interviewPoll); interviewPoll = null; });
       render(); refresh();
     }
   }));
@@ -1095,12 +1118,12 @@ function activate(ctx) {
     runScript('Delete project', 'delete-project', [c.name, '--where', where.v, '--confirm', 'yes']);
   });
 
-  ctx.subscriptions.push(vscode.window.onDidOpenTerminal(() => setTimeout(refresh, 300)), vscode.window.onDidCloseTerminal(t => { shellRunning.delete(t); if (setupWait && setupWait.term === t) setupNotDone(); setTimeout(refresh, 300); }));
+  ctx.subscriptions.push(vscode.window.onDidOpenTerminal(() => later(refresh, 300)), vscode.window.onDidCloseTerminal(t => { shellRunning.delete(t); if (setupWait && setupWait.term === t) setupNotDone(); later(refresh, 300); }));
   if (typeof vscode.window.onDidStartTerminalShellExecution === 'function') ctx.subscriptions.push(vscode.window.onDidStartTerminalShellExecution(setupStarted));
   if (typeof vscode.window.onDidEndTerminalShellExecution === 'function') ctx.subscriptions.push(vscode.window.onDidEndTerminalShellExecution(setupEnded));      // VS Code 1.93+; older versions use the poll
   // moving between tabs only moves the highlight: no data reload, no flicker
   let hl = null;
-  const moveHighlight = () => { clearTimeout(hl); hl = setTimeout(async () => {
+  const moveHighlight = () => { clearLater(hl); hl = later(async () => {
     const n = await activeProject(); if (n === activeName) return; activeName = n;
     for (const p of data.projects) p.active = p.name === n; if (view) render(); }, 120); };
   ctx.subscriptions.push(vscode.window.onDidChangeActiveTerminal(t => { const nm = t && ((chatOf.get(t) || {}).project || (/^(.+) · Claude(?: \(fresh\))?$/.exec(t.name) || [])[1]); if (nm) markSeen(nm); }));
@@ -1109,17 +1132,20 @@ function activate(ctx) {
     vscode.window.tabGroups.onDidChangeTabs(moveHighlight), vscode.window.tabGroups.onDidChangeTabGroups(moveHighlight));
   cmd('shipmiracle.openFolderHere', c => c && openDir(c.dir, false));
   // the Shipmiracle panel is the default view whenever a window opens
-  setTimeout(() => vscode.commands.executeCommand('workbench.view.extension.shipmiracle'), 1200);
-  const healSoon = ms => setTimeout(() => heal(true).then(changed => { if (changed && view) render(); }), ms);
+  later(() => vscode.commands.executeCommand('workbench.view.extension.shipmiracle'), 1200);
+  // the delays honour the heal test knob (SHIPMIRACLE_HEAL_MS, read only with SHIPMIRACLE_TEST=1): a test that sets it high gets no background heal in its run; without the knob the delays are 5 s / 15 s / 3 s as before
+  const MAX_TIMER = 2147483647;      // Node fires a timer longer than 2^31-1 ms after 1 ms
+  const healSoon = ms => { return later(() => heal(true).then(changed => { if (changed && view) render(); }).catch(e => trace('heal failed: ' + String(e && e.message).slice(0, 120))), Math.min(MAX_TIMER, Math.max(ms, +testEnv('SHIPMIRACLE_HEAL_MS') || 0))); };
   healSoon(5000); healSoon(15000);                                              // revived chat terminals show up a few seconds after start
   ctx.subscriptions.push(vscode.window.onDidOpenTerminal(() => healSoon(3000)));
   refresh();
   const timer = setInterval(refresh, 20000);
-  ctx.subscriptions.push({ dispose: () => clearInterval(timer) });
+  cleanup = () => { down = true; clearInterval(timer); if (waitTimer) { clearInterval(waitTimer); waitTimer = null; } if (setupTimer) { clearInterval(setupTimer); setupTimer = null; } setupWait = null; for (const t of [...laters]) clearTimeout(t); laters.clear(); };
+  ctx.subscriptions.push({ dispose: cleanup });
   let pending = null;       // one refresh per 1.5 s however many state files change (model/mode files update every reply)
-  try { fs.mkdirSync(STATE, { recursive: true }); const w = fs.watch(STATE, (ev, name) => { if (name && /^(probe|panel-|guard|away|user-active|handoff)/.test(name)) return; if (pending) return; pending = setTimeout(() => { pending = null; refresh(); }, 1500); }); ctx.subscriptions.push({ dispose: () => w.close() }); } catch (e) { /* timer covers it */ }
+  try { fs.mkdirSync(STATE, { recursive: true }); const w = fs.watch(STATE, (ev, name) => { if (name && /^(probe|panel-|guard|away|user-active|handoff)/.test(name)) return; if (pending) return; pending = later(() => { pending = null; refresh(); }, 1500); }); ctx.subscriptions.push({ dispose: () => w.close() }); } catch (e) { /* timer covers it */ }
 }
 exports.activate = activate;
-exports.deactivate = () => {};
+exports.deactivate = () => { if (cleanup) cleanup(); };
 exports.EXT_OPS = EXT_OPS;
 exports.cwdOfPid = cwdOfPid;                                                  // for the platform tests

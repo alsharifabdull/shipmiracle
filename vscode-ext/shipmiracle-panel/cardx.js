@@ -138,6 +138,15 @@ function describeSheet(p, i) {
     + opt('short', t('describe.shortName'), t('describe.shortMeta'), t('describe.shortWhy')) + opt('long', t('describe.longName'), t('describe.longMeta'), t('describe.longWhy') + (cont ? ' ' + t('describe.longContinues') : ''))
     + `</fieldset>${busy ? `<div class="nhint">${esc(t('describe.busy', { project: p.name }))}</div>` : ''}<div class="brow"><button type="button" class="btn go" data-describe="start" data-project="${nm}"${busy ? ` disabled title="${esc(t('describe.busy', { project: p.name }))}"` : ''}>${esc(t('describe.startTerm'))}</button><button type="button" class="btn quiet" data-sheetclose>${esc(t('describe.cancel'))}</button></div></div>`;
 }
+// The "Set the type" button of a card with no playbook (always-visible timeline): it only TYPES the interview command (data-describe start, the same route as the "Describe your work" sheet; the extension re-checks it).
+// An engine without the interview falls back to the existing "Set up playbook" notice (data-act setup). Held projects and projects with a playbook get none.
+function typeButton(p) {
+  if (p.playbook || p.held) return '';
+  const nm = esc(p.name), aria = ` aria-label="${esc(t('tl.setTypeAria', { project: p.name }))}"`, tip = ` title="${esc(t('tl.setTypeTip'))}"`;
+  if (!ivOn()) return `<button type="button" class="btn tlset" data-act="setup" data-project="${nm}"${aria} title="${esc(t('btnTip.setup'))}">${esc(t('tl.setType'))}</button>`;
+  const busy = busyP(p);
+  return `<button type="button" class="btn tlset" data-describe="start" data-mode="${p.lastCommit > 0 ? 'short' : 'long'}" data-project="${nm}"${aria}${busy ? ` disabled title="${esc(t('describe.busy', { project: p.name }))}"` : tip}>${esc(t('tl.setType'))}</button>`;
+}
 function interviewBlock(p) {
   const m = p.mirror; if (!ivOn() || !m) return '';
   const nm = esc(p.name), head = `<div class="mh1"><b>${esc(t('describe.mirrorHead', { project: p.name }))}</b><span class="chip">${esc(t(m.mode === 'long' ? 'describe.modeLong' : 'describe.modeShort'))}</span></div>`;
@@ -239,5 +248,5 @@ function asideList(open, restore) { const b = $(document, '[data-asidetoggle]');
 function asideCard(name, open, focus) { const row = [...document.querySelectorAll('[data-asiderow]')].find(r => r.dataset.asiderow === name); if (!row) return; const b = $(row, '[data-asideopen]'), c = $(row, '.asc'); b.setAttribute('aria-expanded', open ? 'true' : 'false'); c.hidden = !open; if (open) S.asideCard = name; else if (S.asideCard === name) delete S.asideCard; vscode.setState(S); if (focus && !open) b.focus(); }
 if (S.asideList) asideList(true, true);
 if (S.asideCard) { if ($(document, '[data-asidetoggle]') && S.asideList) asideCard(S.asideCard, true); else delete S.asideCard; }`;
-return { setCtx: d => { CTX = d; }, getCtx: () => CTX, detailRegion, detailToggle, quietText, toolboxSheet, proposedBlock, describeSheet, interviewBlock, asideRows, asideNotice, asideHealth, isAsideRow, asideOn, tbOn, ivOn, css, clientJs };
+return { setCtx: d => { CTX = d; }, getCtx: () => CTX, detailRegion, detailToggle, quietText, toolboxSheet, proposedBlock, describeSheet, typeButton, interviewBlock, asideRows, asideNotice, asideHealth, isAsideRow, asideOn, tbOn, ivOn, css, clientJs };
 };

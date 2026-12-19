@@ -1,8 +1,10 @@
-// Two-level project timeline of the card (release line, rail only for an open change, idle block, History, typed commands). Checks of panel.html(), timeline.js and sane.js; the extension route is in
+// Two-level project timeline of the card (release line, the rail on every card (live for an open change, grey `rail idle` otherwise), idle block, History, typed commands). Checks of panel.html(), timeline.js and sane.js; the extension route is in
 // tests/ext_timeline_route_test.js, data.js in tests/data_timeline_test.js and the browser pictures in tests/panel_timeline_ui_test.js.
 // Legacy golden: tests/fixtures/timeline-legacy-hash.json was written with TL_BASELINE=1 from the panel BEFORE this feature (main 6e0259d); with caps.release false/missing the page must hash the same.
 // Re-baselined 31 Oct 2026 (fix/setup-calm, panel 0.5.1): the Setup tab's calm view added CSS and page script (setupx.js); the body markup of all 26 pages was verified byte-identical to main 073e29d (style and script stripped) before re-recording.
 // Re-baselined again 31 Oct 2026 (fix/setup-checkbtn, panel 0.5.2): the Setup tab's "Check again" is now the standard .btn and Details a button.lnk (setupx.js CSS, panel.js Setup markup only); the body markup of all 26 pages was verified byte-identical to main 09b0fa8 (style and script stripped) before re-recording.
+// Re-baselined 19 Dec 2026 (always-visible timeline, panel 0.5.6): the CSS of all 26 pages changed (the .rail.idle rules, the removed .tflow rules) and the page of legacy-app (no playbook) lost its 6-step Team-flow row for the grey seven-step rail and "Type not set";
+// the body markup (style and script stripped) of the other 25 pages was verified byte-identical to main e136fdb before re-recording.
 // Run: node tests/ext_timeline_test.js
 require('./shipmiracle_isolation').apply();
 // The panel prints clock times in the machine's own time zone ("back 16:00"), which is right for the owner and wrong for a golden hash: the recording was made at UTC+3 and CI machines run at UTC.
@@ -34,7 +36,8 @@ const rel = (o = {}) => ({ last: { version: '1.0', date: '2026-10-12', tag: 'v1.
 const H = (id, title, status, closed, release) => ({ id, title, status, closed, release });
 const hist1 = [H('CR-009', 'Arabic onboarding', 'delivered', '2026-10-11', '1.0'), H('CR-008', 'Export report', 'delivered', '2026-10-05', '1.0')];
 const T = (p, release, history, caps = true) => page([{ ...p, release, history }], { capabilities: { release: caps } }).replace(/<style[\s\S]*?<\/style>/g, '');      // (the CSS names every class, so checks look at the markup and the script only)
-const noRail = h => !/<ol class="rail"/.test(h);
+const noRail = h => !/<ol class="rail"/.test(h);                 // (no LIVE rail: a card with no open change draws the grey `rail idle` since 19 Dec 2026, see tests/ext_timeline_idle_test.js)
+const idleRail = h => /<ol class="rail idle"/.test(h) && (h.match(/class="rs s-next"/g) || []).length === 7;
 const STEPS = h => (h.match(/data-step="/g) || []).length;
 const WORK11 = { version: '1.1', source: 'package.json' };
 
@@ -51,13 +54,13 @@ check('caps.release true but a project without release data -> no timeline marku
 const idle = mk('idle-app', 'software', { chatOpen: false });
 let h = T(idle, rel(), hist1);
 check('idle after a release: "Released v1.0 · 12 Oct · nothing new since"', relText(h) === 'Released v1.0 · 12 Oct · nothing new since', relText(h));
-check('idle: no rail at all (no empty and no all-done rail)', noRail(h) && STEPS(h) === 0 && !/class="rs s-/.test(h));
+check('idle: the grey hollow rail (never an all-done rail, no live rail)', noRail(h) && idleRail(h) && !/class="rs s-(done|cur|wait|fail|blk|skip)/.test(h));
 check('idle: "Last change: CR-009 Arabic onboarding · done 11 Oct"', /Last change: CR-009 Arabic onboarding · done 11 Oct/.test(strip(h)), strip(one(h, /<div class="tlidle"[\s\S]*?<\/div><\/div>/)));
-check('idle: "Next: start a change (Brief)" and a Start a change button (data-act tlcr) with an aria-label', /Next: start a change \(Brief\)/.test(strip(h)) && /data-act="tlcr"[^>]*aria-label="[^"]+"/.test(h) && />Start a change</.test(h));
+check('idle: "No change in progress", "Next: Start a change" and a Start a change button (data-act tlcr) with an aria-label', /No change in progress/.test(strip(h)) && /Next:\s*Start a change/.test(strip(h)) && /data-act="tlcr"[^>]*aria-label="[^"]+"/.test(h) && />Start a change</.test(h));
 check('idle: data-state idle and the release line is a labelled group', /data-state="idle"/.test(h) && /class="tlrel"[^>]*role="group" aria-label="Release: Released v1\.0, 12 Oct, nothing new since"/.test(h), one(h, /<div class="tlrel[^>]*>/));
 const dlv = F.STATES.find(s => s.state === 'delivered').p;
 h = T(dlv, rel(), [H('CR-012', 'RTL fix', 'delivered', '2026-10-11', '1.0')]);
-check('a delivered change with nothing open never draws an all-done rail', noRail(h) && !/\bs-done\b/.test(h) && /data-state="idle"/.test(h), one(h, /data-state="[^"]*"/));
+check('a delivered change with nothing open never draws an all-done rail', noRail(h) && idleRail(h) && !/\bs-done\b/.test(h) && /data-state="idle"/.test(h), one(h, /data-state="[^"]*"/));
 h = page([{ ...dlv, release: rel(), history: [] }], { capabilities: { release: false } });
 check('control: with caps.release false the same delivered project still draws the old all-done rail', !noRail(h) && /\bs-done\b/.test(h));
 
@@ -80,18 +83,18 @@ check('a queued change also draws the rail (open / blocked / queued)', STEPS(T(q
 
 const unpl = mk('un-app', 'software', { state: 'working', chatOpen: true, dirty: 3 });
 h = T(unpl, rel(), hist1);
-check('chat working with edits and no change: "Unplanned work · not on the timeline" + Track as a change, no rail', /data-state="unplanned"/.test(h) && /Unplanned work · not on the timeline/.test(strip(h)) && />Track as a change</.test(h) && noRail(h), one(h, /data-state="[^"]*"/));
+check('chat working with edits and no change: "Unplanned work · not on the timeline" + Track as a change, grey rail only', /data-state="unplanned"/.test(h) && /Unplanned work · not on the timeline/.test(strip(h)) && />Track as a change</.test(h) && noRail(h) && idleRail(h), one(h, /data-state="[^"]*"/));
 check('unplanned: the Track button is the only command button (no second Start a change)', (h.match(/data-act="tlcr"/g) || []).length === 1);
 const talk = mk('talk-app', 'software', { state: 'idle', chatOpen: true });
 h = T(talk, rel(), hist1);
-check('chat open and only talking: "Chat open · no change yet", no rail, Start a change offered', /data-state="chatonly"/.test(h) && /Chat open · no change yet/.test(strip(h)) && noRail(h) && />Start a change</.test(h));
+check('chat open and only talking: "Chat open · no change yet", grey rail only, Start a change offered', /data-state="chatonly"/.test(h) && /Chat open · no change yet/.test(strip(h)) && noRail(h) && idleRail(h) && />Start a change</.test(h));
 check('chat working but nothing edited is "talking", not "unplanned"', /data-state="chatonly"/.test(T(mk('talk2-app', 'software', { state: 'working', chatOpen: true, dirty: 0 }), rel(), [])));
 check('a chat with an open change is never "unplanned"', !/data-state="(unplanned|chatonly)"/.test(T({ ...building, chatOpen: true, dirty: 5 }, rel(), [])));
 check('a held project offers no Start a change button', !/data-act="tlcr"/.test(T(F.EXTRA.held, rel(), hist1)));
 
 h = T(mk('new-app', 'app', {}), { last: null, working: { version: '1.0', source: 'Xcode' }, since: { changes: 0, commits: 0 } }, []);
 check('no release yet: "No release yet · building v1.0 (Xcode)"', relText(h) === 'No release yet · building v1.0 (Xcode)', relText(h));
-check('no release yet and no history: "No change finished yet" instead of a rail', /No change finished yet/.test(strip(h)) && noRail(h), strip(one(h, /<div class="tlidle"[\s\S]*?<\/div><\/div>/)));
+check('no release yet and no history: "No change in progress" under the grey rail (no "Last change" line)', /No change in progress/.test(strip(h)) && !/Last change/.test(strip(h)) && idleRail(h), strip(one(h, /<div class="tlidle"[\s\S]*?<\/div><\/div>/)));
 const content = mk('blog', 'content', {});
 h = T(content, { last: null, working: null, since: { changes: 0, commits: 0 } }, [H('CR-004', 'Spring post', 'delivered', '2026-10-09', null)]);
 check('content project without a version: "Last done: CR-004 · 9 Oct"', relText(h) === 'Last done: CR-004 · 9 Oct', relText(h));

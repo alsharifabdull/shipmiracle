@@ -59,6 +59,8 @@ def mkproj(name, typ=None, autopilot=None):
         shipm("playbook", "set", "type", typ, "--project", name, "--allow-open-chat")
         if autopilot:
             shipm("playbook", "set", "autopilot", autopilot, "--project", name, "--allow-open-chat")
+    else:
+        shipm("registry", "sync", name)           # the listing rule: a project with no playbook is still a registered project (a playbook set registers it itself)
     return d
 
 

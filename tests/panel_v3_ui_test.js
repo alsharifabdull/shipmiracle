@@ -93,7 +93,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         marks: [...c.querySelectorAll('.rail .rs')].map(x => x.getAttribute('aria-label')), hasStrip: !!c.querySelector('.rail'), sub: c.querySelector('.sub').textContent }; })()`);
       check(`${T}${s.state}: one primary "${s.primary[1]}" (data-primary ${s.primary[0]}), data-state ${s.state}`, r.n === 1 && r.key === s.primary[0] && r.label.startsWith(s.primary[1]) && r.state === s.state && (s.primary[0] !== 'wait' || r.dis === true), JSON.stringify(r));
       if (s.state !== 'noplaybook') check(`${T}${s.state}: rail has 7 step buttons, each with an aria-label "Name: word"`, r.marks.length === 7 && r.marks.every(m => /^[^:]+: .+/.test(m)), JSON.stringify(r.marks));
-      else check(`${T}noplaybook: legacy card (no step rail, quiet "Type: not set", status line from the spec)`, !r.hasStrip && /No playbook yet/.test(r.sub), JSON.stringify(r));
+      else check(`${T}noplaybook: legacy card (the grey seven-step rail with the type words and Done, none current; quiet "Type: not set", status line from the spec)`, r.hasStrip && r.marks.length === 7 && r.marks.every(m => /: not yet$/.test(m)) && /^Done: /.test(r.marks[6]) && /No playbook yet/.test(r.sub), JSON.stringify(r));
     }
     // per-type stage names (all six types) in the strip's aria-labels and its list label
     for (const ty of F.TYPES) {
@@ -251,8 +251,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('(control) without the preference the working cards do spin', anim2 > 0, String(anim2));
   // legacy card keeps today's look
   await load('legacy');
-  const lg = await ev(`(() => { const c = document.querySelector('.card'); return { strip: c.querySelectorAll('.tflow .ts').length, sub: c.querySelector('.sub').textContent, prim: c.querySelector('.btn.primary').textContent, foot: c.querySelector('.foot').textContent, ap: !!c.querySelector('.apchip'), crow: !!c.querySelector('.crow'), last: !!c.querySelector('.last'), menu: [...c.querySelectorAll('.menu .mi')].map(x => x.textContent.trim()), primSetup: !!c.querySelector('.btn.primary[data-act="setup"]') }; })()`);
-  check('legacy card (no playbook): the 6-step Team-flow strip, no autopilot chip, no CR row, "Type: not set", primary stays "Open chat" and "Set up playbook" is a quiet item in the ⋯ menu (owner decision)', lg.strip === 6 && lg.prim === 'Open chat' && !lg.primSetup && lg.menu.includes('Set up playbook') && /Type: not set/.test(lg.foot) && !lg.ap && !lg.crow && !lg.last, JSON.stringify(lg));
+  const lg = await ev(`(() => { const c = document.querySelector('.card'); return { strip: c.querySelectorAll('.rail.idle .rs').length, sub: c.querySelector('.sub').textContent, prim: c.querySelector('.btn.primary').textContent, foot: c.querySelector('.foot').textContent, ap: !!c.querySelector('.apchip'), crow: !!c.querySelector('.crow'), last: !!c.querySelector('.last'), menu: [...c.querySelectorAll('.menu .mi')].map(x => x.textContent.trim()), primSetup: !!c.querySelector('.btn.primary[data-act="setup"]') }; })()`);
+  check('legacy card (no playbook): the grey 7-step rail (Type not set), no autopilot chip, no CR row, "Type: not set", primary stays "Open chat" and "Set up playbook" is a quiet item in the ⋯ menu (owner decision)', lg.strip === 7 && lg.prim === 'Open chat' && !lg.primSetup && lg.menu.includes('Set up playbook') && /Type: not set/.test(lg.foot) && !lg.ap && !lg.crow && !lg.last, JSON.stringify(lg));
 
 
   // (the old charter editor tests moved to tests/panel_v3_rev2_test.js: the 'On its own' sheet)

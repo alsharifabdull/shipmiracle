@@ -321,6 +321,86 @@ except SafetyError as ex:
 os.environ["SHIPMIRACLE_HOME"] = str(F.HOME)
 check("guard_home refuses the account's real home under SHIPMIRACLE_TEST", e is not None)
 
+# =============================================================== 9b. guards off on purpose (marker): the Engine row
+F.reset()
+F.make_project("alpha")
+(F.FAKE / "gh-logged-in").unlink()
+init(yes=True)                                                       # a normal install first: hooks registered, team installed, link made
+MARK = F.STATE / "v1" / "guards-off.json"
+
+
+def strip_hooks():
+    d = json.loads(SETTINGS.read_text())
+    d.pop("hooks", None); d.pop("statusLine", None)
+    SETTINGS.write_text(json.dumps(d, indent=2))
+
+
+check("no marker, hooks present: Engine row green and no guards_off key", states(check_json())["engine"] == "green" and "guards_off" not in [r for r in check_json()["rows"] if r["id"] == "engine"][0])
+strip_hooks()
+res = check_json()
+check("no marker, hooks stripped by hand: Engine row is RED (as always)", states(res)["engine"] == "red" and res["ready"] is False, states(res))
+MARK.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["claude", "git"]}))
+res = check_json()
+eng = [r for r in res["rows"] if r["id"] == "engine"][0]
+check("marker: Engine row is green, says 'off on purpose (guards off, owner choice since 2026-12-19)', carries guards_off=true, not counted as 'to fix'",
+      eng["state"] == "green" and "off on purpose (guards off, owner choice since 2026-12-19)" in eng["detail"] and eng.get("guards_off") is True and res["ready"] is True, eng)
+check("marker: the row's Fix text says the agent team only, never hooks; writes only ~/.claude/agents", "agent team" in eng["fix"] and "never registers hooks" in eng["fix"] and eng["writes"] == ["~/.claude/agents"], eng)
+check("marker: the text check says ready and shows the sentence", "Ready: yes" in run.check(as_json=False) and "off on purpose" in run.check(as_json=False))
+check("marker: other rows have no guards_off key", all("guards_off" not in r for r in res["rows"] if r["id"] != "engine"))
+before_settings = SETTINGS.read_bytes()
+for f in list(UD.glob("*.md"))[:2]:
+    f.unlink()                                                       # the team is damaged: a real problem, still reported
+res = check_json()
+eng = [r for r in res["rows"] if r["id"] == "engine"][0]
+check("marker + damaged agent team: the Engine row is red and says the Fix installs only the team", eng["state"] == "red" and "agent team" in eng["detail"] and "guards stay off" in eng["detail"], eng)
+res2, lines2 = init(yes=True, step="engine")
+eng = [r for r in res2["rows"] if r["id"] == "engine"][0]
+check("marker: `init --step engine` installs the team again and the row is green", eng["state"] == "green" and len(list(UD.glob("*.md"))) >= 10 and res2["step_ok"] is True, lines2)
+check("marker: the Fix NEVER registered hooks: settings.json byte-identical, still no shipm-hook, hooks.dispatcher untouched",
+      SETTINGS.read_bytes() == before_settings and "shipm-hook" not in SETTINGS.read_text())
+check("marker: the manifest got no new settings_sync step from that Fix", sum(1 for s_ in manifest.load()["steps"] if s_["action"] == "settings_sync") == 1)
+# a marker that lists only the git half does not excuse missing gate hooks
+MARK.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["git"]}))
+check("marker with only the git half: Engine row is red again (hooks are expected)", states(check_json())["engine"] == "red")
+# fail closed: a broken, linked or wrong-version marker counts as 'guards on'
+for label, content in (("not json", "{nope"), ("wrong version", json.dumps({"v": 2, "halves": ["claude"]})), ("bad half", json.dumps({"v": 1, "halves": ["claude", "everything"]})), ("not an object", "[1]")):
+    MARK.write_text(content)
+    check("marker %s: ignored, Engine row red" % label, states(check_json())["engine"] == "red")
+MARK.unlink()
+real = F.STATE / "elsewhere.json"; real.write_text(json.dumps({"v": 1, "since": "x", "by": "x", "halves": ["claude", "git"]}))
+os.symlink(str(real), str(MARK))
+check("marker is a symlink: ignored, Engine row red", states(check_json())["engine"] == "red")
+MARK.unlink(); real.unlink()
+res3, _ = init(yes=True, step="engine")
+check("marker gone: the normal Fix registers the hooks again and the row is green", states(res3)["engine"] == "green" and "shipm-hook" in SETTINGS.read_text())
+
+# =============================================================== 9c. guards off + hooks.dispatcher=helpers: the marker never excuses a helpers install
+config.set("hooks.dispatcher", "helpers")
+settings_sync.apply(mode="helpers")                                  # a working helpers registration (the shim answers --selftest)
+MARK.write_text(json.dumps({"v": 1, "since": "2026-12-19T01:00:00+0300", "by": "guards-off script", "halves": ["claude", "git"]}))
+res = check_json()
+eng = [r for r in res["rows"] if r["id"] == "engine"][0]
+check("marker + helpers registered: Engine row green by the normal check (no 'off on purpose', no guards_off key)", eng["state"] == "green" and "off on purpose" not in eng["detail"] and "guards_off" not in eng and "--helpers" in SETTINGS.read_text(), eng)
+strip_hooks()
+res = check_json()
+eng = [r for r in res["rows"] if r["id"] == "engine"][0]
+check("marker + helpers configured but NOT registered: Engine row RED (not 'off on purpose')", eng["state"] == "red" and "not registered" in eng["detail"] and "off on purpose" not in eng["detail"], eng)
+res2, lines2 = init(yes=True, step="engine")
+eng = [r for r in res2["rows"] if r["id"] == "engine"][0]
+check("marker + helpers: its Fix re-registers the helpers hooks (never v1) and the row is green", eng["state"] == "green" and "--helpers" in SETTINGS.read_text() and config.get("hooks.dispatcher") == "helpers" and "PostToolUse" in SETTINGS.read_text(), (eng, lines2))
+check("marker + helpers: the Fix registered no flow gate and no Stop --slow entry", "flow-gate" not in SETTINGS.read_text() and "--slow" not in SETTINGS.read_text())
+config.set("hooks.dispatcher", "v1")
+settings_sync.apply(mode="v1")
+strip_hooks()
+res = check_json()
+eng = [r for r in res["rows"] if r["id"] == "engine"][0]
+check("marker + no hooks + v1: still green 'off on purpose' (unchanged)", eng["state"] == "green" and "off on purpose" in eng["detail"] and eng.get("guards_off") is True, eng)
+MARK.unlink()
+res = check_json()
+check("no marker + no hooks + v1: still red (unchanged)", states(res)["engine"] == "red")
+res3, _ = init(yes=True, step="engine")
+check("no marker + v1: the Fix registers v1 hooks (no --helpers) and the row is green", states(res3)["engine"] == "green" and "--helpers" not in SETTINGS.read_text())
+
 # =============================================================== 10. nothing real was touched
 check("real ~/.claude/settings.json, ~/.claude/agents, LaunchAgents, ~/.local/bin/shipm, ~/.config/shipmiracle and the install state are unchanged", F.real_unchanged(), F._real_fp())
 

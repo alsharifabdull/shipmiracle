@@ -43,7 +43,8 @@ NOREPLY_RE = re.compile(r"^\d+\+([A-Za-z0-9-]+)@users\.noreply\.github\.com$")
 MAX_BLOB_TOTAL = 256 * 1024 * 1024
 SHOW_LIMIT = 40
 
-# fallbacks when release/allowlist.txt or release/hard-never.txt is not in HEAD (spec section 2)
+# Mirror of release/allowlist.txt and release/hard-never.txt (spec section 2; tests/private/release_data_test.py checks HARD_NEVER_DEFAULT equals the file). They are NOT used to export:
+# when either file is missing from HEAD load_rules() refuses (a stale fallback list would fail open, 19 Dec audit).
 ALLOWLIST_DEFAULT = (
     "shipmiracle/**", "bin/shipm", "bin/agent-check", "bin/shipm-bg", "bin/shipm-chat", "bin/shipm-guard", "bin/shipm-guard-admin", "bin/shipm-watch",
     "bin/shipm-ledger", "bin/shipm-prefix", "bin/apply-template", "bin/away-decisions", "bin/ci-status", "bin/daily", "bin/doctor",
@@ -55,9 +56,13 @@ ALLOWLIST_DEFAULT = (
     "tests/panel_v3_tab_fixtures.js", "tests/fixtures/**", "tests/fakes/**")
 HARD_NEVER_DEFAULT = (
     "memory/**", "docs/STATUS.md", "docs/DECISIONS.md", "docs/ACCEPTANCE.md", "docs/FEATURE-IDEAS.md", "docs/parity.md", "docs/plans/**",
-    "docs/baseline/**", "docs/golden/**", "docs/memory/**", "docs/owner-steps/**", "docs/status-archive/**", "docs/standards/known/**", "docs/standards/readme-claim-map.md", "docs/standards/repo-settings.md",
-    "dotfiles/**", "reports/**", ".claude/**", "tests/private/**", "tools/private/**", "release/**", "skills/hig-*/**", "skills/swiftui-pro/**",
-    "bin/delete-*", "config/ci-hold.txt", "config/flow.json", "tests/fixtures/panel-v3/**", "tests/fixtures/panel-v3-rev2/**", "docs/summary/**", "**/*.jsonl", "**/.env")
+    "docs/baseline/**", "docs/golden/**", "docs/memory/**", "docs/owner-steps/**", "docs/status-archive/**", "docs/standards/known/**",
+    "docs/standards/readme-claim-map.md", "docs/standards/repo-settings.md", "dotfiles/**", "reports/**", ".claude/**", "tests/private/**",
+    "tools/private/**", "release/**", "skills/hig-*/**", "skills/swiftui-pro/**", "reference/**", "agents/README.md", "bin/delete-project",
+    "config/ci-hold.txt", "config/flow.json", "tests/fixtures/panel-v3/**", "tests/fixtures/panel-v3-rev2/**", "tests/fixtures/panel-v3-f9/**",
+    "tests/fixtures/panel-v3-setup/**", "tests/fixtures/panel-v3-host/**", "tests/fixtures/panel-v3-assets/**", "tests/fixtures/panel-v3-tidy/**",
+    "docs/summary/**", "tools/build-summary.py", "tests/summary_build_test.py", "**/*.jsonl", "**/.env", "ops/guard/private-names.json", "ops/**",
+    "tests/shell_suites_test.py", "tests/guards_off_script_test.py", "tests/shellcheck_ci_lab_test.py")
 
 # test seams (tests set these; the defaults are the real behaviour)
 CHECK = None            # callable(tree, inputs, deny) -> check.Report
@@ -197,6 +202,9 @@ def _bad_path(p):
 
 def load_rules(rows, repo):
     by = {p: s for m, t, s, p in rows}
+    missing = [n for n in ("release/allowlist.txt", "release/hard-never.txt") if n not in by]
+    if missing:
+        raise Refused("%s is not in HEAD: the export needs the real lists and never falls back to built-in ones (refused)" % " and ".join(missing))
     allow, never = list(ALLOWLIST_DEFAULT), list(HARD_NEVER_DEFAULT)
     wanted = [by[n] for n in ("release/allowlist.txt", "release/hard-never.txt", "release/overlay-allow.txt") if n in by]
     blobs = read_blobs(repo, wanted)

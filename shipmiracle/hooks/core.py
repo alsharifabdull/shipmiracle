@@ -12,7 +12,10 @@ import time
 
 from . import io as hio
 
-MODES = ("legacy", "shadow", "v1")
+MODES = ("legacy", "shadow", "v1", "helpers")
+# helpers mode (H014): the dispatcher runs ONLY these modules (a hard allow-list, checked in run_pipeline before anything is imported); the stage module runs
+# in shadow semantics whatever gate.engine says; a block/deny/ask a module returns anyway is turned into a note. spec.HELPER_NAMES is the same list (a test keeps them equal).
+HELPER_MODULES = frozenset(("keep_awake", "agent_state", "limit_wait", "plan_capture", "context", "shipmiracle_state", "session_start", "save_plan", "model_switch", "stage"))
 MAX_CONFIG_BYTES = 1 << 20
 MAX_JSON_BYTES = 4 << 20
 LARGE_OUTPUT = 4000
@@ -197,15 +200,21 @@ def _legacy_scripts_present() -> bool:
         return False
 
 
+_FORCE_HELPERS = [False]      # set by main() when `--helpers` is in argv: the registered command says helpers, so no config value or config error can switch the dispatcher out of it
+
+
 def mode() -> str:
-    """config hooks.dispatcher: legacy (default) | shadow | v1. Anything else, or any error: legacy, EXCEPT when the legacy scripts do not exist
-    (a public install): then v1, because the legacy fallback would have nothing to run and every PreToolUse would be refused."""
+    """config hooks.dispatcher: legacy (default) | shadow | v1 | helpers. Anything else, or any error: legacy, EXCEPT when the legacy scripts do not exist
+    (a public install): then v1, because the legacy fallback would have nothing to run and every PreToolUse would be refused.
+    A dispatcher started with `--helpers` (the helpers registration) is in helpers mode whatever the config says."""
+    if _FORCE_HELPERS[0]:
+        return "helpers"
     try:
         v = config_get("hooks.dispatcher", "legacy")
         m = v if v in MODES else "legacy"
     except Exception:
         m = "legacy"
-    return m if (m == "v1" or _legacy_scripts_present()) else "v1"
+    return m if (m in ("v1", "helpers") or _legacy_scripts_present()) else "v1"
 
 
 # ---------------------------------------------------------------- context
@@ -390,10 +399,51 @@ def permitted(ctx: Ctx, slot: Slot) -> bool:
     return not (slot.project and not ctx.project_owned(slot.name))
 
 
+HELPERS_NOTE = "Note (helpers mode, nothing is refused): "
+
+
+def _refusal_in_plain(text: str) -> Optional[str]:
+    """The reason of a refusal (block/deny/ask) that a module wrote as structured JSON into plain_stdout, else None."""
+    t = text.lstrip()
+    if not t.startswith("{"):
+        return None
+    try:
+        d = json.loads(t)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    h = d.get("hookSpecificOutput")
+    h = h if isinstance(h, dict) else {}
+    if d.get("decision") in ("block", "deny", "ask") or h.get("permissionDecision") in ("deny", "ask", "block"):
+        return str(h.get("permissionDecisionReason") or d.get("reason") or "refused")
+    return None
+
+
+def helpers_note(r: Result) -> Result:
+    """Defence in depth for helpers mode: the same Result with NO refusal. A block, a deny or an ask (also one written as JSON into plain_stdout) becomes a note
+    in additionalContext (systemMessage on events that have none, see merge); the exit code is 0."""
+    why = ""
+    plain = r.plain_stdout
+    if r.block:
+        why = (r.reason or "").rstrip("\n") or "refused"
+    pr = _refusal_in_plain(plain) if plain else None
+    if pr is not None:
+        why, plain = why or pr, ""
+    if not why and r.exit_code == 0:
+        return r
+    ctx = " ".join(x for x in (r.additional_context, HELPERS_NOTE + why if why else "") if x)
+    return Result(block=False, reason="", additional_context=ctx, system_message=r.system_message, plain_stdout=plain, exit_code=0, effects=r.effects)
+
+
 def run_pipeline(ctx: Ctx, key: str) -> List[Result]:
-    """Run EVERY applicable module of the pipeline (no short-circuit) in table order; results of modules that produced one."""
+    """Run EVERY applicable module of the pipeline (no short-circuit) in table order; results of modules that produced one.
+    helpers mode (config hooks.dispatcher): only HELPER_MODULES are even looked at, and no result of a module can refuse (see helpers_note)."""
     out = []
+    helpers = mode() == "helpers"
     for slot in list(PIPELINES.get(key, [])):
+        if helpers and slot.name not in HELPER_MODULES:
+            continue
         try:
             if not eligible(ctx, slot):
                 continue
@@ -415,7 +465,7 @@ def run_pipeline(ctx: Ctx, key: str) -> List[Result]:
             continue
         r = run_module(ctx, slot)
         if r is not None:
-            out.append(r)
+            out.append(helpers_note(r) if helpers else r)
     return out
 
 
@@ -534,6 +584,7 @@ def _write(fd_stream, data: bytes) -> None:
 def main(argv):
     """argv = [Event, --slow?]. Returns the process exit code (0 on every internal error, with empty output), or the string "legacy" when
     config hooks.dispatcher is legacy or shadow: the shim then runs the legacy scripts itself (shadow/record: stdin is re-served from memory, see shadow.py). Never raises."""
+    _FORCE_HELPERS[0] = "--helpers" in (argv or [])
     try:
         if "--selftest" in (argv or []):                  # `shipm init` row 0: proves the registered command starts and imports the dispatcher; reads no stdin, runs no module
             import sys
@@ -542,7 +593,7 @@ def main(argv):
         args = [a for a in (argv or []) if not a.startswith("--")]
         event = args[0] if args else ""
         m = mode()
-        if m != "v1":
+        if m not in ("v1", "helpers"):
             rec = on(config_get("hooks.record", False))
             if m == "shadow" or rec:                      # shadow.py: pre-state snapshot, detached v1 child after exit, optional record (never raises)
                 try:
@@ -558,8 +609,11 @@ def main(argv):
         except Exception:
             raw = b""
         ctx0 = Ctx(raw, event)
-        _outer_watchdog(ctx0)
+        if m != "helpers":
+            _outer_watchdog(ctx0)                    # helpers mode never refuses, so it has no isolation watchdog that answers "deny"
         out, err, code = run(event, raw, "--slow" in (argv or []), ctx=ctx0)
+        if m == "helpers":
+            code = 0
         lk = _EMIT[0]
         if lk is not None:
             lk.acquire()                             # blocks while the watchdog is answering (it ends the process); afterwards the watchdog stays silent
@@ -576,7 +630,7 @@ def main(argv):
         try:                                              # F2: a crash of the dispatcher itself must not open the isolation check at strict
             import sys
             ctx = Ctx(locals().get("raw") or b"", next((x for x in (argv or []) if not x.startswith("--")), ""))
-            fc = _flow_closed(ctx)
+            fc = None if locals().get("m") == "helpers" else _flow_closed(ctx)     # helpers mode: a dispatcher crash is a logged non-event, never a refusal
             if fc is not None:
                 sys.stdout.buffer.write((json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": fc.reason}}) + "\n").encode())
                 sys.stdout.buffer.flush()

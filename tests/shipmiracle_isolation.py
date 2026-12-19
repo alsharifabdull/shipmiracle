@@ -9,7 +9,14 @@ import contextlib, json, os, re, shutil, tempfile
 
 BROWSER_ARGS = "--use-mock-keychain,--password-store=basic"
 KEEP = {"SHIPMIRACLE_ENFORCE_LEGACY_HOOKS", "SHIPMIRACLE_TEST_TIMEOUT", "SHIPMIRACLE_TEST_JOBS", "SHIPMIRACLE_CHROME"}     # the only SHIPMIRACLE_* variables a caller may pass through
-DROP = {"CLAUDECODE", "CLAUDE_CONFIG_DIR", "HOME"}
+DROP = {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "HOME"}     # a suite must not inherit the chat it runs in (an inherited sdk-cli made owner.ancestry refuse on 18 Dec)
+
+
+def mkgit(git_dir):
+    """A fixture `.git` folder that counts as a real repo for the project listing rule (it has a HEAD file); `git_dir` is the `<project>/.git` path."""
+    os.makedirs(str(git_dir), exist_ok=True)
+    with open(os.path.join(str(git_dir), "HEAD"), "w") as f:
+        f.write("ref: refs/heads/main\n")
 
 
 def isolated_env(base=None, ws=None, root=None):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # daily — the scheduled maintenance run (launchd, every day 09:00; also runnable by hand).
-# Updates Claude plugins, approved skills, VS Code extensions; runs doctor; lists
+# Updates Claude plugins, approved skills, VS Code extensions; weekly Tidy; Thursday cleanup catch-up (only when cleanup is on); runs doctor; lists
 # agent promotion candidates; writes $STATE/v1/logs/daily-<date>.log (private, 0600) and shows a macOS notification.
 # Never edits project source or commits project files.
 set -uo pipefail
@@ -43,6 +43,7 @@ sys.stdout.write(o.decode("utf-8","replace")); sys.exit(p.returncode)' "$climit"
   echo; echo "== Team flow (7 days)"; python3 "$WS/bin/flow-report" 7
   echo; echo "== Report digest (shipm report digest --write; fail-soft)"; "$WS/bin/shipm" report digest --write || echo "report digest failed (exit $?): the other steps still ran"
   echo; echo "== Native deny rules (repair a stripped rule)"; "$WS/bin/gate-deny" install --auto
+  [[ -f "$STATE/v1/guards-off.json" && ! -L "$STATE/v1/guards-off.json" ]] && echo "  guards are off on purpose (guards-off marker): hooks and deny rules are not repaired, and the Health rows below count that as a valid state"
   echo; echo "== Tidy (weekly, read-only; fail-soft; sizes and counts only, no file names)"
   "$WS/bin/shipm-watch" host --heavy-ok >/dev/null 2>&1; hrc=$?
   if [[ $hrc -eq 0 ]]; then
@@ -56,6 +57,22 @@ except subprocess.TimeoutExpired:
     os.killpg(p.pid,signal.SIGKILL); p.wait(); print("tidy timed out after %d s" % float(sys.argv[1])); sys.exit(124)' "$tlimit" "$WS/bin/shipm" tidy --all --write --weekly || echo "tidy skipped or failed (exit $?): the other steps still ran"
   elif [[ $hrc -eq 1 ]]; then echo "tidy skipped: the Mac is busy, it runs on the next daily"
   else echo "tidy skipped: host check failed (exit $hrc), it runs on the next daily"; fi
+  echo; echo "== Cleanup (Thursday catch-up; fail-soft; one line, no file names)"
+  # The weekly cleanup job is a launchd job (Thursday 03:00). This step only catches a missed one: `shipm cleanup --catch-up` decides (Thursday, at or after 03:00,
+  # cleanup.enabled on, no run recorded since then) and prints ONE line: "cleanup: off", "cleanup: nothing due today", "cleanup: skipped: busy" or the digest. It deletes nothing
+  # unless cleanup.enabled AND cleanup.delete are both on (enforced inside --scheduled). Same host check and watchdog as Tidy (own process group, killed at the limit).
+  "$WS/bin/shipm-watch" host --heavy-ok >/dev/null 2>&1; chrc=$?
+  if [[ $chrc -eq 0 ]]; then
+    # hard wall clock: default 960 s = the run's own 900 s limit plus 60 s so it can write its report first (SHIPMIRACLE_CLEANUP_LIMIT only with SHIPMIRACLE_TEST=1)
+    cllimit=960; [[ "${SHIPMIRACLE_TEST:-}" == 1 && "${SHIPMIRACLE_CLEANUP_LIMIT:-}" =~ ^[0-9.]+$ ]] && cllimit="$SHIPMIRACLE_CLEANUP_LIMIT"
+    python3 -c 'import os,signal,subprocess,sys
+p=subprocess.Popen(sys.argv[2:],start_new_session=True)
+try:
+    sys.exit(p.wait(timeout=float(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid,signal.SIGKILL); p.wait(); print("cleanup timed out after %d s" % float(sys.argv[1])); sys.exit(124)' "$cllimit" "$WS/bin/shipm" cleanup --catch-up </dev/null || echo "cleanup catch-up skipped or failed (exit $?): the other steps still ran"
+  elif [[ $chrc -eq 1 ]]; then echo "cleanup skipped: the Mac is busy, it runs on the next daily"
+  else echo "cleanup skipped: host check failed (exit $chrc), it runs on the next daily"; fi
   echo; echo "== Health"; "$WS/bin/doctor" --full; echo "doctor exit: $?"
 } > "$log" 2>&1
 [[ $LOGFAIL -eq 1 ]] || chmod 600 "$log" 2>/dev/null

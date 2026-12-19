@@ -1,6 +1,7 @@
-// Two-level project timeline of the card (owner approved 30 Oct 2026): LEVEL 1 = the release line ("Released v1.0 · 12 Oct · working on v1.1 · 2 changes done"), LEVEL 2 = the changes (the 7-step rail,
-// shown only while a change is open, blocked or queued). When no change is open the card shows "Last change" + "Next: start a change" instead of a rail (never an all-done or empty rail for an idle
-// project), a chat that edits without a change shows "Unplanned work", and "History (N)" lists the last 10 changes grouped under their release.
+// Two-level project timeline of the card (owner approved 30 Oct 2026): LEVEL 1 = the release line ("Released v1.0 · 12 Oct · working on v1.1 · 2 changes done"), LEVEL 2 = the changes (the 7-step rail).
+// The rail is on EVERY card (owner, 18 Dec 2026: "the timeline should be there"): live while a change is open, blocked or queued; with no change open it is the grey hollow `rail idle` (dots only, never an
+// all-done rail) with "No change in progress", "Last change" and "Next: Start a change" under it; a card with no playbook shows the same grey rail with "Type not set" and a button that types the interview.
+// A chat that edits without a change shows "Unplanned work", and "History (N)" lists the last 10 changes grouped under their release.
 // Everything here is gated on caps.release === true AND p.release (data.js / sane.js pass them through); with either missing the card is drawn exactly as before.
 // The card only TYPES two commands into the owner's terminal, never Enter: `shipm release mark VERSION --project NAME` and `shipm cr open --project NAME ''` (the extension re-checks both, see markArgv / openLine).
 // A factory like cardx.js, split out of panel.js to keep it under the export's 200 KB file limit: panel.js passes the few helpers it shares.
@@ -42,9 +43,10 @@ const css = `
 .tlidle{display:flex;flex-direction:column;gap:4px;margin-top:6px}.tll,.tln{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;font-size:11.5px;line-height:1.35;color:var(--mutt);overflow-wrap:anywhere}.tll bdi{color:var(--fg)}
 .tlhw{margin-top:4px}.tlhw .tlhb.lnk{position:relative;display:inline-flex;align-items:center;height:24px;min-height:24px;min-width:24px;padding-inline-end:20px}.tlchev{position:absolute;top:50%;inset-inline-end:6px;margin-top:-.5em;line-height:1;text-decoration:none;transition:transform .15s ease-out}.tlhb[aria-expanded="true"] .tlchev{transform:rotate(90deg)}
 .tlhist{margin:2px 0 0;font-size:11.5px;color:var(--fg)}.tlhist h5{margin:6px 0 2px;font-size:11px;font-weight:700;color:var(--mutt)}.tlhist ul{list-style:none;margin:0;padding:0}.tlhist li{padding:1px 0;overflow-wrap:anywhere}
-.tlhb:focus-visible,.tlmark:focus-visible,.tlcr:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.tlnotype .tln{margin-top:2px}.rail.idle .dt{opacity:.55}.rail.idle .rsi::after{opacity:.3}
+.tlhb:focus-visible,.tlmark:focus-visible,.tlcr:focus-visible,.tlset:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 @media (prefers-reduced-motion:reduce){.tlchev{transition:none}}
-body.vscode-high-contrast .tlrel.ready .tlt,body.vscode-high-contrast .tll,body.vscode-high-contrast .tln{color:var(--fg)}`;
+body.vscode-high-contrast .rail.idle .dt{opacity:1}body.vscode-high-contrast .rail.idle .rsi::after{opacity:.7}body.vscode-high-contrast .tlrel.ready .tlt,body.vscode-high-contrast .tll,body.vscode-high-contrast .tln{color:var(--fg)}`;
 const clientJs = String.raw`// ---- timeline: the History disclosure of a card (kept open across redraws by project name). The page sends nothing; it only shows or hides text that is already in the card.
 function tlHist(btn, open) { const reg = document.getElementById(btn.getAttribute('aria-controls')); if (!reg) return; btn.setAttribute('aria-expanded', open ? 'true' : 'false'); reg.hidden = !open; const o = S.tlh || (S.tlh = {}); if (open) o[btn.dataset.tlh] = 1; else delete o[btn.dataset.tlh]; vscode.setState(S); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tlh]'); if (!b) return; e.stopImmediatePropagation(); tlHist(b, b.getAttribute('aria-expanded') !== 'true'); });
@@ -99,14 +101,19 @@ function chatState(p) {
   if (p.state === 'working' && p.dirty > 0) return { id: 'unplanned', text: t('tl.unplanned'), tone: 'warn' };
   return { id: 'chatonly', text: t('tl.chatOnly'), tone: '' };
 }
-// The block that stands where the rail would be while no change is open.
+// The block that stands under the grey rail while no change is open: "No change in progress", the last finished change when there is one, then "Next:" and the typed-only Start a change button.
 function idleBlock(p, st) {
   const nm = esc(p.name), d = lastDone(p), noStart = ['held', 'integrity', 'frozen', 'limit', 'hardstop', 'cpause'].includes(st.id);
-  const last = d ? t('tl.lastChange') + ' ' + esc(d.id) + (d.title ? ` <bdi dir="auto">${esc(d.title)}</bdi>` : '') + (d.date ? ' · ' + esc(t('tl.doneOn', { date: d.date })) : '') : esc(t('tl.noChangeYet'));
+  const last = d ? `<div class="tll">${t('tl.lastChange')} ${esc(d.id)}${d.title ? ` <bdi dir="auto">${esc(d.title)}</bdi>` : ''}${d.date ? ' · ' + esc(t('tl.doneOn', { date: d.date })) : ''}</div>` : '';
   const cmd = (label, aria) => `<button type="button" class="btn tlcr" data-act="tlcr" data-project="${nm}" title="${esc(t('tl.startTip'))}" aria-label="${esc(t(aria, { project: p.name }))}">${esc(t(label))}</button>`;
   const next = noStart ? '' : st.id === 'unplanned' ? `<div class="tln">${cmd('tl.track', 'tl.trackAria')}</div>`
-    : `<div class="tln"><span>${esc(t('tl.nextStart', { first: D.stageNames(p)[0] }))}</span>${cmd('tl.start', 'tl.startAria')}</div>`;
-  return `<div class="tlidle" data-tlidle role="group" aria-label="${esc(t('tl.idleAria', { project: p.name }))}"><div class="tll">${last}</div>${next}</div>`;
+    : `<div class="tln"><span>${esc(t('tl.next'))}</span>${cmd('tl.start', 'tl.startAria')}</div>`;
+  return D.idleRail(p, st) + `<div class="tlidle" data-tlidle role="group" aria-label="${esc(t('tl.idleAria', { project: p.name }))}"><div class="tll">${esc(t('tl.noChange'))}</div>${last}${next}</div>`;
+}
+// A card with no playbook: the same grey rail, "Type not set" and the button that types the interview command (never Enter).
+function typeBlock(p, st) {
+  const btn = D.typeButton(p);
+  return D.idleRail(p, st) + `<div class="tlidle" data-tlnotype role="group" aria-label="${esc(t('tl.typeAria', { project: p.name }))}"><div class="tll">${esc(t('tl.typeNotSet'))}</div>${btn ? `<div class="tln">${btn}</div>` : ''}</div>`;
 }
 const stageLabelsFor = (p, names) => {                         // display only: the last step reads "Done" (Ship/Post/Send/Apply/File are the old words) unless the data renames it itself
   if (!on(p)) return names;
@@ -125,6 +132,6 @@ function historyBlock(p) {
   }).join('');
   return `<div class="tlhw"><button type="button" class="lnk tlhb" data-tlh="${esc(p.name)}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(t('tl.histAria', { n: h.length, project: p.name }))}">${esc(t('tl.hist', { n: h.length }))} <span class="tlchev" aria-hidden="true">▸</span></button><div class="tlhist" id="${id}" role="region" aria-label="${esc(t('tl.histRegion', { project: p.name }))}" hidden>${body}</div></div>`;
 }
-return { on, releaseOf, releaseLine, chatState, idleBlock, historyBlock, stageLabelsFor };
+return { on, releaseOf, releaseLine, chatState, idleBlock, typeBlock, historyBlock, stageLabelsFor };
 };
 Object.assign(module.exports, { cleanRelease, cleanHistory, markArgv, openLine, verOk, cmpVer, ver, css, clientJs });       // the pure parts, usable without a card (the extension re-checks every click with them)

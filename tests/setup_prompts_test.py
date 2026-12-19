@@ -82,7 +82,7 @@ try:
     check("run.skip('docker') with a terminal that could answer asks nothing", a.prompts == [], a.prompts)
     run.undo("docker", ctx)
     check("run.undo('docker') asks nothing", a.prompts == [], a.prompts)
-    given = {"prefs.lang": "en", "paths.projects_dir": "~/Developer", "prefs.autonomy": "normal", "prefs.keep_awake": True, "prefs.notify": "vscode"}
+    given = {"prefs.lang": "en", "paths.projects_dir": "~/Developer", "prefs.autonomy": "normal", "prefs.keep_awake": True, "prefs.notify": "vscode", "prefs.hooks": "full"}
     a2 = Asker(); ctx2 = run.Ctx(yes=False, say=lines.append, ask=a2)
     onboard.run_prefs(ctx2, interactive=True, given=given)
     check("onboard.run_prefs with every choice given as a flag asks nothing (`shipm init --prefs --lang ... --notify ...`)", a2.prompts == [], a2.prompts)

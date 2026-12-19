@@ -476,5 +476,31 @@ if REAL_OUTSIDE_TEMP:
 else:
     print("SKIP temp-path refusal and repair cases: the checkout is itself under a temp folder")
 
+# ---- guards-off marker (19 Dec 2026, owner: "skip hook setup while guards are off"): `shipm sync` must not register the modes that can block ----
+GOFF = STATE / "v1" / "guards-off.json"
+def goff(halves):
+    GOFF.parent.mkdir(parents=True, exist_ok=True)
+    GOFF.write_text(json.dumps({"v": 1, "since": "2026-12-19 01:00", "by": "test", "halves": halves}))
+put({"model": "keep-me"})
+b0 = SET.read_bytes(); n0 = len(bks())
+goff(["claude"])
+for flag in (["--hooks", "v1"], ["--hooks", "shadow"], ["--legacy-hooks"], []):
+    rc, out, err = shipm("sync", *flag)
+    check("guards-off marker: `shipm sync %s` registers nothing, says why, exit 0, settings.json untouched" % " ".join(flag),
+          rc == 0 and "hooks NOT registered" in out and "guards are off on purpose" in out and SET.read_bytes() == b0 and len(bks()) == n0, (rc, out[:200], err[:200]))
+rc, out, err = shipm("sync", "--hooks", "v1", "--dry-run")
+check("guards-off marker: --dry-run says the same and writes nothing", rc == 0 and "hooks NOT registered" in out and SET.read_bytes() == b0, (rc, out[:200]))
+rc, out, err = shipm("sync", "--hooks", "helpers", "--dry-run")
+check("guards-off marker: --hooks helpers (records and reminds, never blocks) is still allowed", rc == 0 and "NOT registered" not in out and "would change" in out, (rc, out[:200], err[:200]))
+rc, out, err = shipm("sync", "--hooks", "off", "--dry-run")
+check("guards-off marker: --hooks off is still allowed", rc == 0 and "NOT registered" not in out, (rc, out[:200], err[:200]))
+goff(["git"])
+rc, out, err = shipm("sync", "--hooks", "v1", "--dry-run")
+check("a marker that lists only the git half does not stop the Claude hooks", rc == 0 and "NOT registered" not in out, (rc, out[:200], err[:200]))
+GOFF.unlink()
+rc, out, err = shipm("sync", "--hooks", "v1", "--dry-run")
+check("no marker: `shipm sync --hooks v1` works as before", rc == 0 and "NOT registered" not in out and "would change" in out, (rc, out[:200], err[:200]))
+put({})
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("\nALL PASS" if not fails else "\n%d FAILED" % fails); sys.exit(1 if fails else 0)

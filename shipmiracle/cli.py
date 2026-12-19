@@ -7,13 +7,14 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import traceback
 from pathlib import Path
 
 from . import ShipmiracleError, NotFound, SafetyError, SchemaError, UsageError
-from . import agents, borrow, config, events, paths, project_links, projects, registry, skills, standard, state, team
+from . import agents, borrow, config, events, guardsoff, paths, project_links, projects, registry, skills, standard, state, team
 
 DRIFT_GRACE = 60          # seconds: a legacy file younger than this is not compared with its v1 copy (the mirror follows the write)
 SWITCH_RE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
@@ -63,6 +64,12 @@ def cmd_projects_links(a) -> int:
     return 0
 
 
+def _unlisted_text(r) -> str:
+    return {"helper": "helper (not a project)", "worktree": "worktree of %s (part of that project)" % r["detail"],
+            "not-registered": "not added yet: shipm registry set %s role project   (or role helper)" % shlex.quote(r["name"]),
+            "not-a-repo": "not a real git repo (%s)" % r["detail"]}.get(r["reason"], r["reason"])
+
+
 def cmd_projects(a) -> int:
     if a.action:
         return cmd_projects_links(a)
@@ -74,6 +81,14 @@ def cmd_projects(a) -> int:
         return 0
     for n in projects.skipped_names():
         sys.stderr.write("shipm: warning: folder %s has a control character in its name and is ignored\n" % n)
+    if a.unlisted:
+        rows = projects.unlisted()
+        if a.json:
+            _json({"mode": projects.listing_mode(), "unlisted": rows})
+        else:
+            for r in rows:
+                _out("%s\t%s" % (r["name"], _unlisted_text(r)))
+        return 0
     plist = projects.scope(projects.list_projects(), a.scope)
     if a.held:
         plist = [p for p in plist if p.held]
@@ -312,6 +327,12 @@ def cmd_sync(a) -> int:
     if a.apply:
         raise UsageError("--apply belongs to --repair-hooks")
     mode = "legacy" if a.legacy_hooks else a.hooks or config.get("hooks.dispatcher")
+    from . import guardsoff
+    if mode in ("legacy", "shadow", "v1") and guardsoff.active("claude"):
+        # the owner switched the blocking guards off on purpose (the guards-off marker): registering these hook modes would bring them back
+        _out("hooks NOT registered: the guards are off on purpose (guards-off marker since %s) and mode %s registers hooks that can block." % (guardsoff.since() or "?", mode))
+        _out("  Helpers only (tracking and reminders, nothing that blocks):  shipm sync --hooks helpers      Remove the hooks:  shipm sync --hooks off      Guards back on first:  switch the guards on, then run this again")
+        return 0
     if mode != settings_sync.OFF:
         config.require_legacy_hooks(mode)           # legacy|shadow register scripts: refused when this install does not ship them
     r = settings_sync.apply(mode=mode if mode == settings_sync.OFF else spec.check_mode(mode), dry_run=a.dry_run)
@@ -535,6 +556,22 @@ def _project_id_arg(arg) -> str:
     return agents.project_for(arg).id
 
 
+def _candidate_arg(arg):
+    """The real-repo folder NAME under the projects folder (a worktree folder or a junk .git is refused with the reason), as a Project."""
+    if not isinstance(arg, str) or not arg or "/" in arg or arg.startswith("."):
+        raise UsageError("expected a folder name under the projects folder")
+    for p in projects.candidates(include_engine=True):
+        if p.name == arg:
+            return p
+    p = projects.get(arg)
+    if p is None:
+        raise NotFound("no folder %s under the projects folder" % arg)
+    kind, why = projects.inspect_repo(os.path.dirname(p.path), p.name)
+    if kind == "worktree":
+        raise UsageError("%s is a worktree of %s: it is part of that project, not a project of its own" % (arg, why))
+    raise UsageError("%s is not a real git repo (%s)" % (arg, why))
+
+
 def cmd_registry(a) -> int:
     act, ra = a.action, list(a.rargs or [])
     if act in ("propose", "write"):
@@ -551,12 +588,23 @@ def cmd_registry(a) -> int:
                 _out("%s\t%s\t%s" % (i, e["name"], e.get("remote") or "-"))
         return 0
     if act == "sync":
-        r = registry.sync()
+        if len(ra) > 1:
+            raise UsageError("registry sync takes at most one PROJECT (a folder name); without it every real repo folder is added")
+        if ra:                                          # ONE folder only (bin/new-project): never every unregistered folder
+            r = registry.sync([_candidate_arg(ra[0])], role=a.role)
+        else:
+            r = registry.sync(role=a.role)
         _out("added %d, filled %d" % (len(r["added"]), len(r["filled"])))
         return 0
     if act == "set":
         if len(ra) != 3:
             raise UsageError("registry set needs PROJECT KEY VALUE")
+        if ra[1] == "role":                             # a folder that is not in the registry yet is added with this role (the panel's Add line types this)
+            pid = _project_id_arg(ra[0])
+            if registry.entry(pid) is None:
+                registry.register(_candidate_arg(ra[0]), ra[2])
+                _out("ok (added)")
+                return 0
         registry.set_field(_project_id_arg(ra[0]), ra[1], ra[2])
         _out("ok")
         return 0
@@ -814,6 +862,9 @@ def doctor_rows() -> list:
             add("warn", "folder %s ignored (control character in the name)" % n)
     except Exception as e:
         add("warn", "project folder check failed: %s" % type(e).__name__)
+    gd = guardsoff.read()
+    if gd is not None:
+        add("info", "guards %s: halves %s (gate hooks and deny rules are not checked; your guards-off switch (on) puts them back)" % (guardsoff.phrase(), ", ".join(gd["halves"]) or "-"))
     try:
         config.load()
         add("ok", "owner config valid (%s)" % ("present" if os.path.lexists(config.path()) else "absent, defaults"))
@@ -1018,6 +1069,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--real", action="store_true", help="name<TAB>folder<TAB>real path (shows where each card really lives; a symlink or a look-alike name is visible)")
     g.add_argument("--json", action="store_true", help='{"v":1,"projects":[...]}')
     g.add_argument("--resolve", metavar="PATH", help="the project containing PATH: id<TAB>name, exit 3 if none")
+    p.add_argument("--unlisted", action="store_true", help="instead of the projects, the folders that are NOT listed, with the reason: helper, worktree of X, not registered, not a real repo (with --json: machine form)")
     p.add_argument("--scope", choices=projects.SCOPES, default="all")
     p.add_argument("--held", action="store_true", help="only projects held back by config/ci-hold.txt")
     p.add_argument("action", nargs="?", choices=("link", "unlink", "links"), help="link FROM TO [--read|--write] | unlink FROM TO | links: which project chat may reach another project's folder (owner terminal only)")
@@ -1042,7 +1094,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("switch", help="show or set a switch (rollback levers)")
     p.add_argument("name")
-    p.add_argument("value", nargs="?", help="on|off; for hooks.dispatcher legacy|shadow|v1; for gate.engine legacy|shadow|playbook (needs hooks.dispatcher=v1); for hooks.record on|off")
+    p.add_argument("value", nargs="?", help="on|off; for hooks.dispatcher legacy|shadow|v1|helpers; for gate.engine legacy|shadow|playbook (needs hooks.dispatcher=v1); for hooks.record on|off")
     p.set_defaults(fn=cmd_switch)
 
     p = sub.add_parser("rollback", help="go back one phase: PHASE (P1..P7) prints its switches and their legacy values; --apply (owner only, typed yes) sets them, newest first")
@@ -1052,7 +1104,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_rollback)
 
     p = sub.add_parser("sync", help="write the Shipmiracle hook registration into ~/.claude/settings.json (owner only; --dry-run shows the diff)")
-    p.add_argument("--hooks", choices=("legacy", "shadow", "v1", "off"), help="mode (default: config hooks.dispatcher); off removes only the Shipmiracle entries")
+    p.add_argument("--hooks", choices=("legacy", "shadow", "v1", "helpers", "off"), help="mode (default: config hooks.dispatcher); off removes only the Shipmiracle entries")
     p.add_argument("--legacy-hooks", action="store_true", help="same as --hooks legacy (rollback)")
     p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
     p.add_argument("--repair-hooks", action="store_true", help="remove only the Shipmiracle hook entries whose script is missing or in a temp folder (dry run; add --apply)")
@@ -1062,7 +1114,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hooks", help="hook registration: mode, spec --mode M [--json]; replay [--corpus fixtures|record|transcripts]; shadow-report [--since 24h]; record on|off; apply NAME (owner only, in a terminal: install the git hook a chat proposed in docs/proposed-hooks/NAME.txt after you read the diff and type the word apply)")
     p.add_argument("action", choices=("mode", "spec", "replay", "shadow-report", "record", "apply"))
     p.add_argument("value", nargs="?", help="record: on|off; apply: the git hook name (pre-commit, post-commit, pre-push ...)")
-    p.add_argument("--mode", choices=("legacy", "shadow", "v1"))
+    p.add_argument("--mode", choices=("legacy", "shadow", "v1", "helpers"))
     p.add_argument("--json", action="store_true")
     p.add_argument("--corpus", choices=("fixtures", "record", "transcripts"), help="replay: where the hook inputs come from (default fixtures)")
     p.add_argument("--project", help="replay: only this project")
@@ -1076,10 +1128,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("registry", help="project registry (~/.config/shipmiracle/registry.json): propose, write, sync, set, activate, forget")
     p.add_argument("action", choices=("propose", "write", "sync", "set", "activate", "forget", "add-remote"))
-    p.add_argument("rargs", nargs="*", help="set PROJECT KEY VALUE | activate PROJECT AGENT | forget PROJECT | add-remote public-engine")
+    p.add_argument("rargs", nargs="*", help="sync [PROJECT] | set PROJECT KEY VALUE (role: project|helper|workspace) | activate PROJECT AGENT | forget PROJECT | add-remote public-engine")
     p.add_argument("--remote", help="add-remote: owner/name on GitHub")
     p.add_argument("--visibility", choices=("private", "public"), help="add-remote: the visibility the repo must have")
     p.add_argument("--confirm-role", dest="confirm_role", help="activate: the privileged role the file claims (plan, test, review, report), after you read it")
+    p.add_argument("--role", choices=("project", "helper", "workspace"), help="sync PROJECT: the role of the entry it adds (default project)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_registry)
 
@@ -1172,6 +1225,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="like --all, and save the weekly history to <state>/v1/tidy.json (sizes and counts only)")
     p.add_argument("--weekly", action="store_true", help="like --all; do nothing when the newest complete scan is less than 6 days old")
     p.set_defaults(fn=lambda a: __import__("shipmiracle.tidy", fromlist=["x"]).run_cli(a))
+
+    _ch = ("cleanup of rebuildable leftovers: old build folders and caches in registered projects, Xcode test-clone simulators, dangling Docker data, merged clean git worktrees. "
+           "`shipm cleanup` is a read-only preview; `--run` deletes (needs config cleanup.enabled on); `--scheduled` is for the timer; `--last [--short]` shows the last report; `schedule on|off`")
+    p = sub.add_parser("cleanup", help=_ch, description=_ch)
+    p.add_argument("rargs", nargs="*", help="schedule on|off")
+    p.add_argument("--json", action="store_true", help="machine-readable preview or run result")
+    p.add_argument("--run", action="store_true", help="delete what the preview lists (refused unless config cleanup.enabled is on)")
+    p.add_argument("--scheduled", action="store_true", help="the timer's call: does nothing when cleanup.enabled is off or the Mac is busy; deletes only when cleanup.delete is on, else writes the preview")
+    p.add_argument("--last", action="store_true", help="print the last report (<state>/v1/cleanup/last.md)")
+    p.add_argument("--short", action="store_true", help="--last: one line")
+    p.add_argument("--catch-up", dest="catch_up", action="store_true", help=argparse.SUPPRESS)      # bin/daily's Thursday catch-up: --scheduled only when cleanup.catchup_due(); prints one line
+    p.set_defaults(fn=lambda a: __import__("shipmiracle.cleanup", fromlist=["x"]).run(a))
 
     p = sub.add_parser("playbook", help="the project playbook (.shipmiracle/playbook.json): set KEY VALUE | set --from-draft, show, init --legacy [--apply], asset add|remove|list, interview [--short|--long] [--resume|--restart] (set/init/asset add|remove/interview are owner only)")
     p.add_argument("action", choices=("set", "show", "init", "asset", "interview"))
@@ -1287,6 +1352,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--autonomy", choices=("normal", "step", "own"), help="--prefs: how much the team does by itself (own never turns full autopilot on)")
     p.add_argument("--awake", choices=("yes", "no"), help="--prefs: keep the computer awake while Claude works")
     p.add_argument("--notify", choices=("vscode", "system", "none"), help="--prefs: where notifications show")
+    p.add_argument("--hooks", choices=("full", "helpers"), help="--prefs: which hooks you want (helpers = tracking and reminders, nothing that blocks); only saved; to switch it on: shipm switch hooks.dispatcher helpers, shipm switch gate.engine shadow, shipm sync --hooks helpers (undo: shipm sync --hooks off)")
     p.set_defaults(fn=lambda a: __import__("shipmiracle.setup.cli", fromlist=["x"]).run_init(a))
 
     p = sub.add_parser("uninstall", help="reverse what `shipm init` wrote, from the install manifest (dry run unless --apply; --purge also removes config and state)")

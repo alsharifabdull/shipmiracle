@@ -16,6 +16,10 @@ A file you changed since is skipped and reported, never overwritten. `--purge` a
 `--confirm PURGE` when there is no terminal), and removes `~/.config/shipmiracle` and `~/.local/state/shipmiracle` only when every
 step was reversed.
 
+If you turned on the weekly cleanup (`shipm cleanup schedule on`), it has its own second LaunchAgent, `com.shipmiracle.cleanup`
+(`~/Library/LaunchAgents/com.shipmiracle.cleanup.plist`). Switch it off first with `shipm cleanup schedule off`, which unloads and
+removes it. The cleanup report (`last.md`) sits in the state folder and goes with `--purge`.
+
 To undo only one optional piece: `shipm init --undo ROW` (for example `remote-control`, `ask-inbox`, `prefs`).
 
 ## What is removed
@@ -24,7 +28,7 @@ To undo only one optional piece: `shipm init --undo ROW` (for example `remote-co
 - The Shipmiracle agent files in `~/.claude/agents/`.
 - The link `~/.local/bin/shipm` (if it still points at this clone).
 - The VS Code extensions that setup installed.
-- The macOS LaunchAgents setup installed.
+- The macOS LaunchAgents setup installed. (The weekly cleanup's `com.shipmiracle.cleanup` is separate: `shipm cleanup schedule off` removes it.)
 - The config keys and registry entries setup added.
 - With `--purge`: the config and state folders.
 

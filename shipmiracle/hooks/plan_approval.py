@@ -42,11 +42,27 @@ def _owner_words(d) -> bool:
     prompt = d.get("prompt") or ""
     if not isinstance(prompt, str):
         return False                                   # the old inline python crashed here: the mark stayed
-    p = prompt.lower()
-    h = p.lstrip()
-    if h.startswith("/") or h.startswith(hio.PANEL_MARK):
-        return False                                   # M3: a slash command (/rename go-api) or text the panel typed is never the owner's approval
+    ot = hio.owner_text(prompt)                        # slim guard T3a: only the owner's own words count (no tag anywhere; quoted lines, fences and quoted strings removed)
+    if not ot:
+        return False                                   # M3: a slash command, panel text, a relayed or pasted block, or only quoted words never approve
+    p = ot.lower()
     return bool(APPROVE.search(p)) and not NEGATE.search(p)
+
+
+RELAY_NOTE = ("The approval word was in relayed or quoted text and did not count. Ask the owner to type 'approved' alone in this chat "
+              "(on the phone: Remote Control, open this session, type it).")
+
+
+def _word_not_counted(d) -> bool:
+    """True when the prompt holds an approval word that owner_text removed or refused (a relay, a pasted block, a quote): the plan stays pending and the model says why."""
+    prompt = d.get("prompt")
+    if not isinstance(prompt, str) or _owner_words(d):
+        return False
+    p = prompt.lower()
+    if not APPROVE.search(p) or hio.panel_or_slash(prompt):
+        return False
+    ot = hio.owner_text(prompt)
+    return ot is None or not APPROVE.search(ot.lower())          # removed or refused by owner_text; a typed negation ("don't go") is the owner's own word, nothing to explain
 
 
 def _handback(prompt) -> bool:
@@ -80,6 +96,8 @@ def plan_approval(ctx):
         fresh = False
     ev, tool = d.get("hook_event_name", ""), d.get("tool_name")
     if ev == "UserPromptSubmit" and _handback(d.get("prompt")):
+        if fresh and _word_not_counted(d):
+            return core.Result(additional_context=RELAY_NOTE)
         return None                                    # P6 (red-team 1): a subagent hand-back / system text is not the owner and never approves a plan
     if ev == "PostToolUse" and tool == "ExitPlanMode":
         _write(mark, str(int(time.time())))
@@ -107,6 +125,8 @@ def plan_approval(ctx):
     if ev == "UserPromptSubmit" and fresh:
         if _owner_words(d):
             _clear(mark)
+        elif _word_not_counted(d):
+            return core.Result(additional_context=RELAY_NOTE)
         return None
     if ev == "PreToolUse" and fresh and tool in ("Edit", "Write", "NotebookEdit"):
         ti = d.get("tool_input") or {}

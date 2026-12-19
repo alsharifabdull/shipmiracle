@@ -302,7 +302,7 @@ def _on_prompt(ctx):
     if not isinstance(prompt, str) or not prompt:
         return None
     command = _rx("CMD_LINE").match(prompt[:200]) is not None
-    if _handback(prompt):
+    if _handback(prompt) or (command and hio.owner_text(prompt) is None):        # slim guard T3a: a relayed or pasted block (any tag) never gives a charter:/allow: command
         if _rx("CMD_ANYWHERE").search(prompt[:20000]):
             _ev("autopilot.ignored", {"why": "hand_back"})          # a charter:/allow: line inside a hand-back is data, never a command
         return None

@@ -125,7 +125,7 @@ check("Shipmiracle was called with: report digest --write", "ARGS: report digest
 tline = [l for l in src.splitlines() if "tidy --all --write --weekly" in l]
 check("bin/daily has the Tidy step: host check (shipm-watch host --heavy-ok), then shipm tidy --all --write --weekly with a fail-soft message", len(tline) == 1 and 'shipm-watch" host --heavy-ok' in src and "||" in tline[0] and "== Tidy (weekly, read-only" in src, tline)
 check("the Tidy step runs before Health, inside the logged block", src.index("== Tidy (weekly") < src.index('echo; echo "== Health"') < src.index('} > "$log" 2>&1'))
-def fake_daily(tidy_rc, host_rc, tag, sleep=0, limit=None, promote=None, climit=None):
+def fake_daily(tidy_rc, host_rc, tag, sleep=0, limit=None, promote=None, climit=None, marker=False):
     ws = T / ("fd-" + tag); (ws / "bin").mkdir(parents=True); (ws / "bin/daily").write_text(src); os.chmod(ws / "bin/daily", 0o755)
     calls = ws / "calls.txt"
     for n in ("plugins-update", "skills-sync", "promote-agent", "flow-report", "gate-deny"):
@@ -135,6 +135,7 @@ def fake_daily(tidy_rc, host_rc, tag, sleep=0, limit=None, promote=None, climit=
     (ws / "bin/shipm-watch").write_text('#!/bin/bash\necho "watch $*" >> %s\nexit %s\n' % (calls, host_rc)); os.chmod(ws / "bin/shipm-watch", 0o755)
     (ws / "bin/doctor").write_text("#!/bin/bash\necho 'doctor ran'\nexit 0\n"); os.chmod(ws / "bin/doctor", 0o755)
     st = T / ("fds-" + tag); st.mkdir()
+    if marker: (st / "v1").mkdir(); (st / "v1/guards-off.json").write_text('{"v": 1, "since": "2026-12-19", "by": "t", "halves": ["claude", "git"]}')
     cbin = ws / "cbin"; cbin.mkdir(); (cbin / "code").write_text("#!/bin/bash\nexit 0\n"); os.chmod(cbin / "code", 0o755)
     env = dict(os.environ, SHIPMIRACLE_TEST="1", SHIPMIRACLE_STATE=str(st), HOME=str(T / "nohome"), PATH=str(cbin) + ":" + os.environ["PATH"], **({"SHIPMIRACLE_TIDY_LIMIT": str(limit)} if limit else {}), **({"SHIPMIRACLE_COUNTER_LIMIT": str(climit)} if climit else {}))
     r = subprocess.run(["bash", str(ws / "bin/daily")], env=env, capture_output=True, text=True, timeout=120)
@@ -155,6 +156,12 @@ check("a hung tidy is killed at the wall-clock limit: 'tidy timed out', daily ex
 rl, logl, cl = fake_daily(0, 0, "limit-ignored", sleep=0, limit=None)
 check("the limit seam is honoured only with SHIPMIRACLE_TEST=1 (default 420 s in the script)", "tlimit=420" in src and 'SHIPMIRACLE_TEST:-}" == 1' in src and "tidy boom" in logl)
 check("busy host: tidy is not run, one line says so, daily exit 0, Health still ran", rb.returncode == 0 and "shipm tidy" not in cb and "tidy skipped: the Mac is busy" in logb and "doctor ran" in logb, (cb, logb))
+# 19 Dec 2026: with the guards-off marker the log says so (no ' FAIL ' / ' warn ' words: the Health counts do not move); without it the line is absent
+rm_, logm, _ = fake_daily(0, 0, "goff", marker=True)
+check("guards-off marker: the daily log has the 'off on purpose' note after the deny-rules step, Health line unchanged, exit 0",
+      "guards are off on purpose (guards-off marker)" in logm and logm.index("== Native deny rules") < logm.index("guards are off on purpose") < logm.index("== Tidy") and rm_.returncode == 0
+      and rm_.stdout.strip().split("Report:")[0] == r0.stdout.strip().split("Report:")[0], logm)
+check("no marker: no guards-off note in the daily log", "guards are off on purpose" not in log0)
 # G8: the promotion counter is fail-soft, bounded, and its data can never change the Health counts
 healthy = r0.stdout.strip().split("Report:")[0]
 crash = '#!/bin/bash\necho "Traceback: boom FAIL x warn y" >&2\necho " FAIL partial output" >&2\nexit 1\n'

@@ -22,8 +22,9 @@ def legacy(argv, why):  # LEGACY FALLBACK: the registered scripts, same stdin/en
     if den and obj is None: sys.stderr.write(r + "\n"); return 2
     if obj is None and len(live) > 1: obj = {"hookSpecificOutput": {"hookEventName": ev, "additionalContext": c}} if c and ev in ("UserPromptSubmit", "PostToolUse", "SessionStart", "SubagentStart") else {"systemMessage": " ".join(sm + ([c] if c else []))}
     sys.stdout.buffer.write((json.dumps(obj) + "\n").encode() if obj else live[0][1] if len(live) == 1 else b"")
+HELPERS = "--helpers" in sys.argv[1:]   # the helpers registration (nothing that blocks): a broken import, a broken config or a crash means "do nothing", never the old blocking scripts and never a refusal
 try: from shipmiracle.hooks.core import main
 except BaseException as e: main = lambda a, e=e: "legacy:core import failed: " + repr(e)[:200]   # SystemExit at import time too
-try: rc = main(sys.argv[1:]); rc = legacy(sys.argv[1:], rc[7:]) if isinstance(rc, str) else rc
-except BaseException: rc = 2 if sys.argv[1:2] == ["PreToolUse"] and not sys.stderr.write("The project-isolation and team-flow check did not answer; the call is refused until it does.\n") else 0   # G11: PreToolUse fails closed
+try: rc = main(sys.argv[1:]); rc = (0 if HELPERS else legacy(sys.argv[1:], rc[7:])) if isinstance(rc, str) else rc
+except BaseException: rc = 0 if HELPERS else 2 if sys.argv[1:2] == ["PreToolUse"] and not sys.stderr.write("The project-isolation and team-flow check did not answer; the call is refused until it does.\n") else 0   # G11: PreToolUse fails closed (not in helpers mode)
 sys.exit(rc or 0)

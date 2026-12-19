@@ -71,7 +71,7 @@ check("no exclamation mark in visible text", "!" not in visible.replace("<!docty
 check("section order: how, team, control, memory, panel, features, install, faq",
       re.findall(r'<section id="([a-z]+)"', html) == ["how", "team", "control", "memory", "panel", "features", "install", "faq"], re.findall(r'<section id="([a-z]+)"', html))
 fc = re.findall(r'<section class="fcard".*?</section>', html, re.S)
-check("44 features in 7 groups", len(fc) == 7 and sum(len(re.findall(r"<li><b>", s)) for s in fc) == 44, (len(fc), sum(len(re.findall(r"<li><b>", s)) for s in fc)))
+check("45 features in 7 groups", len(fc) == 7 and sum(len(re.findall(r"<li><b>", s)) for s in fc) == 45, (len(fc), sum(len(re.findall(r"<li><b>", s)) for s in fc)))
 check("ten roles", len(re.findall(r'<li class="role">', html)) == 10)
 check("the three step illustrations are labelled 'Sample'", html.count('<p class="ill-cap">Sample</p>') == 3 and html.count('class="ill-w"') == 3)
 

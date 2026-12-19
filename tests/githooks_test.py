@@ -119,8 +119,11 @@ for label, hooks_src in ((("workspace", WSH),) if HAVE_WSH else ()) + (("templat
           pb.exists() and r.remote_head() != r.g("rev-parse", "HEAD").stdout.strip())
 
     r = Repo("post-miss-" + label, hooks, "missing"); r.put("a.txt", "1\n"); c = r.commit("one")
-    check(f"{label} post-commit: gitleaks missing -> warns on stderr and still pushes",
-          "gitleaks not installed: secret scan skipped" in c.stderr and r.wait_pushed() and not (r.d / ".git/PUSH-BLOCKED").exists(), c.stderr)
+    mk = r.d / ".git/PUSH-BLOCKED"
+    check(f"{label} post-commit: gitleaks missing -> NO push, PUSH-BLOCKED says 'gitleaks not installed' (with branch and sha), the commit itself succeeds",
+          c.returncode == 0 and "gitleaks not installed" in c.stderr and mk.exists() and not (time.sleep(1.0) or r.remote_head())
+          and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d gitleaks not installed: auto-push skipped, nothing was scanned; branch=main sha=[0-9a-f]{40}\n", mk.read_text()) is not None, (c.stderr, mk.exists() and mk.read_text()))
+    check(f"{label} post-commit: gitleaks missing -> no PUSH-FAILED", not (r.d / ".git/PUSH-FAILED").exists())
 
     r = Repo("post-fail-" + label, hooks, "clean", bad_remote=True); r.put("a.txt", "1\n"); c = r.commit("one")
     check(f"{label} post-commit: push failure -> PUSH-FAILED (unchanged logic, after one retry)", c.returncode == 0 and r.wait_marker("PUSH-FAILED"), c.stderr)

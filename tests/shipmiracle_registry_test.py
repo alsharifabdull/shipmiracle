@@ -34,7 +34,7 @@ def mk(name, origin=None, extra=None):
 mk("sample-app", "git@github.com:octo-user/sample-app.git")
 mk("sandbox", "https://tok3n:x@github.com/octo-user/sandbox", {"upstream": "ssh://git@github.com:22/other/sandbox.git", "bb": "https://bitbucket.org/o/n.git"})
 mk("norem"); mk("ideas", "/local/path/only")
-(dev / "AI-Workspace" / ".git").mkdir(parents=True)
+shipmiracle_isolation.mkgit(dev / "AI-Workspace" / ".git")
 
 # normalisation
 N = registry.normalise_remote

@@ -125,5 +125,11 @@ os.environ.pop("SHIPMIRACLE_TEST")
 check("without SHIPMIRACLE_TEST=1 the seam is ignored (real_home() is the password-database home)", paths.real_home() != DECOY)
 check("the decoy real settings.json is still byte-identical at the end", fp() == BEFORE)
 
+sys.path.insert(0, str(ROOT / "tests"))
+import shipmiracle_isolation as ISO
+_env, _root = ISO.isolated_env(dict(os.environ, CLAUDE_CODE_ENTRYPOINT="sdk-cli", CLAUDECODE="1"))
+ISO.cleanup(_root)
+check("the suite environment never inherits the chat it runs in (CLAUDE_CODE_ENTRYPOINT, CLAUDECODE are removed)", "CLAUDE_CODE_ENTRYPOINT" not in _env and "CLAUDECODE" not in _env, sorted(k for k in _env if k.startswith("CLAUDE")))
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("\nALL PASS" if not fails else "\n%d FAILED" % fails); sys.exit(1 if fails else 0)

@@ -7,6 +7,7 @@ const STATE = path.join(ROOT, 'state'), DEV = path.join(ROOT, 'dev'), WS = path.
 delete process.env.CLAUDECODE;
 Object.assign(process.env, { SHIPMIRACLE_TEST: '1', SHIPMIRACLE_EXT_STATE: STATE, SHIPMIRACLE_EXT_DEV: DEV, SHIPMIRACLE_EXT_WS: WS, SHIPMIRACLE_HOME: path.join(ROOT, 'home'), SHIPMIRACLE_STATE: STATE });
 for (const d of [path.join(WS, 'bin'), path.join(WS, 'config'), STATE, path.join(DEV, 'plainone', '.git'), path.join(DEV, 'plaintwo', '.git')]) fs.mkdirSync(d, { recursive: true });
+for (const n of ['plainone', 'plaintwo']) fs.writeFileSync(path.join(DEV, n, '.git', 'HEAD'), 'ref: refs/heads/main\n');      // a real repo for the listing rule
 // stand-in engine: answers `report panel` with capability flags and no playbook; counts its calls
 fs.writeFileSync(path.join(WS, 'bin', 'shipm'), `#!/bin/bash\nif [ "$1 $2" = "report panel" ]; then echo x >> "${COUNT}"; echo '{"v":1,"playbook":null,"caps":{"toolbox":true,"interview":true,"aside":true,"unread":true}}'; fi\n`, { mode: 0o755 });
 const { collect } = require(path.join(__dirname, '../vscode-ext/shipmiracle-panel/data.js'));

@@ -80,9 +80,9 @@ def _layout(v):
 
 
 def _hooks_mode(v):
-    if isinstance(v, str) and v.strip().lower() in ("legacy", "shadow", "v1"):
+    if isinstance(v, str) and v.strip().lower() in ("legacy", "shadow", "v1", "helpers"):
         return v.strip().lower()
-    raise UsageError("expected legacy, shadow or v1")
+    raise UsageError("expected legacy, shadow, v1 or helpers")
 
 
 def _gate_engine(v):
@@ -218,7 +218,7 @@ SCHEMA = {
     "switches.state.v1": (_bool, lambda: True),
     "owner.user": (_user, _default_user),
     "logs.retention_days": (_days, lambda: 30),
-    "hooks.dispatcher": (_hooks_mode, lambda: "legacy"),     # which hooks run: legacy = the old scripts, shadow = scripts + v1 compared, v1 = shipm-hook modules (shipm sync --hooks MODE registers it)
+    "hooks.dispatcher": (_hooks_mode, lambda: "legacy"),     # which hooks run: legacy = the old scripts, shadow = scripts + v1 compared, v1 = shipm-hook modules, helpers = only the record-and-remind modules, nothing can refuse (shipm sync --hooks MODE registers it)
     "hooks.record": (_bool, lambda: False),                  # record hook inputs and legacy results for replay (off by default, redacted, capped)
     "hooks.stop_tests_block": (_bool, lambda: False),        # P4a T4: stop_tests blocks a stop on a failing .claude/test-command (off = like stop-gate.sh in practice: runs it, logs, never blocks)
     "tokens.nudge": (_bool, lambda: False),                  # P4a: the context module adds token-budget nudges (off by default)
@@ -247,8 +247,11 @@ SCHEMA = {
     "prefs.autonomy": (_choice("normal", "step", "own"), lambda: None),      # choice 3: normal | step (step by step) | own (on its own: only prints the owner step, never switches full autopilot on)
     "prefs.keep_awake": (_bool, lambda: None),                               # choice 4: keep the computer awake while Claude works (unset = on, as before)
     "prefs.notify": (_choice("vscode", "system", "none"), lambda: None),     # choice 5: where notifications show (unset = the old config/notifications.json switch)
+    "prefs.hooks": (_choice("full", "helpers"), lambda: None),                # choice 6: which hooks the owner wants: full (every guard) | helpers (tracking and reminders, nothing that blocks). Only a saved answer: it switches nothing; docs/owner-steps/helpers-on.sh applies it
     "guard.network_probe": (_bool, lambda: False),   # the awake guard's one optional network call: while it holds the Mac awake it asks http://captive.apple.com/hotspot-detect.html (curl, every 30 s, no network name read) so events.log can record internet outages (shown by `shipm doctor`). Off = the guard makes no network call at all
     "guard.jobs": (_bool, lambda: False),     # P4b: the guard runs its periodic jobs in-process (shipmiracle.guard.jobs); off = subprocess spawns exactly as before
+    "cleanup.enabled": (_bool, lambda: False),   # `shipm cleanup --run` and `--scheduled` do nothing while this is off (the preview `shipm cleanup` always works). Owner only (config set)
+    "cleanup.delete": (_bool, lambda: False),    # `shipm cleanup --scheduled` deletes only when this is on too; off = the scheduled run only writes the preview report
 }
 _cache = {}      # path -> ((ino, mtime_ns, size), parsed)
 
@@ -359,12 +362,19 @@ def set(key: str, value_str) -> None:  # noqa: A001  (name fixed by the spec)
     if key.startswith("autopilot.") and val not in (False, [], None) and not (isinstance(val, str) and val.strip().lower() == "off"):
         from . import owner              # owner proof: turning an autopilot setting ON is an escalation (one touch); turning it off never asks for anything
         owner.escalate_switch(key, val)
+    if key in ("cleanup.enabled", "cleanup.delete") and val is True:
+        from . import owner               # turning ON a switch that lets `shipm cleanup` delete is an escalation (one owner check; off stays free): a chat cannot enable deleting
+        owner.confirm("switch", "shipm config set %s on" % key, "Shipmiracle: switch %s on (cleanup may then delete rebuildable folders). Cancel if you did not just type this yourself." % key)
     if key == "owner.presence":
         from . import owner               # weakening the owner check is itself confirmed by the best check that works now; strengthening needs nothing
         owner.escalate_presence_setting(get(key), val)
-    if key == "gate.engine" and val != "legacy" and get("hooks.dispatcher") != "v1":
-        raise UsageError("gate.engine %s needs hooks.dispatcher=v1 (it is %s); run `shipm switch hooks.dispatcher v1` first, or keep gate.engine legacy"
+    if key == "gate.engine" and val != "legacy" and get("hooks.dispatcher") not in ("v1", "helpers"):
+        raise UsageError("gate.engine %s needs hooks.dispatcher=v1 or helpers (it is %s); run `shipm switch hooks.dispatcher v1` first, or keep gate.engine legacy"
                          % (val, get("hooks.dispatcher")))
+    if key == "gate.engine" and val == "playbook" and get("hooks.dispatcher") == "helpers":
+        raise UsageError("gate.engine playbook enforces, and hooks.dispatcher=helpers never refuses anything; use gate.engine shadow with helpers, or switch hooks.dispatcher to v1 first")
+    if key == "hooks.dispatcher" and val == "helpers" and get("gate.engine") == "playbook":
+        raise UsageError("hooks.dispatcher helpers never refuses anything, but gate.engine is playbook (it enforces); run `shipm switch gate.engine shadow` first")
     if key == "hooks.dispatcher":
         require_legacy_hooks(val)
     _update(key, lambda cur: cur.__setitem__(key, val))

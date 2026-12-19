@@ -1,15 +1,20 @@
 """The one project resolver.
 
-A project is a direct child of the Developer folder whose name does not start with "." and where `<child>/.git` exists
-(file or folder). Everything else (symlink, hub, held, scope) is an attribute or a scope predicate. resolve() never guesses:
-a path that is not provably inside one project is None. No subprocess runs in list_projects/names/get/resolve;
-only scope() with STATUS checks runs `git ls-files` (seam: `_run_git`)."""
+A CANDIDATE is a direct child of the Developer folder whose name does not start with "." and that is a real repo: `<child>/.git` is a folder
+with a HEAD file, or a file with a valid `gitdir:` pointer; a `.git` file that points into `<other child>/.git/worktrees/...` is a worktree of that
+project (part of it, never a project of its own). A LISTED project (list_projects, names, `shipm projects`, the panel cards, reports, digest, ideas,
+watch, ci-status, sync-tools) is a candidate that has a registry entry whose role is `project` (a missing role reads as project). Folders that are not
+registered or are `helper` are not listed (see unlisted()). Safety net: no registry file yet (fresh install) or an unreadable one -> every candidate is
+listed, and a damaged file is said once. resolve() and get() keep the wide old scan (any `.git`) so the gate and the hooks still see helper folders.
+resolve() never guesses: a path that is not provably inside one project is None. No subprocess runs in list_projects/names/get/resolve;
+only scope() with STATUS checks runs `git ls-files` (seam: `_run_git`). data.js listProjectNames is the same rule in JS."""
 from __future__ import annotations
 
 import hashlib
 import os
 import re
 import subprocess
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,12 +72,49 @@ def project_id(path) -> str:
 
 
 def _listed(dev: str) -> List[str]:
-    """The single rule: direct children of dev, not dot-named, with `.git` existing; sorted by codepoint."""
+    """The WIDE scan (resolve, get): direct children of dev, not dot-named, with `.git` existing; sorted by codepoint."""
     try:
         entries = os.listdir(dev)
     except OSError:
         return []
     return sorted(n for n in entries if not n.startswith(".") and not unsafe_name(n) and os.path.exists(os.path.join(dev, n, ".git")))
+
+
+def inspect_repo(dev: str, name: str) -> tuple:
+    """What `<dev>/<name>/.git` is: ("repo", "") a real repo (a .git folder with a HEAD file, or a .git file with a valid gitdir pointer);
+    ("worktree", PARENT) a linked worktree of the direct child PARENT of dev (its own project is PARENT); ("junk", why) anything else
+    (empty .git folder, a .git file that is not a pointer, a pointer to nowhere, no .git). Reads two tiny things; no subprocess."""
+    base = os.path.join(dev, name)
+    g = os.path.join(base, ".git")
+    if os.path.isdir(g):
+        return ("repo", "") if os.path.isfile(os.path.join(g, "HEAD")) else ("junk", "the .git folder has no HEAD")
+    if not os.path.isfile(g):
+        return ("junk", "no .git")
+    try:
+        with open(g, "rb") as f:
+            first = f.read(4096).decode("utf-8", "replace").splitlines()[:1]
+    except OSError:
+        return ("junk", "the .git file cannot be read")
+    m = re.fullmatch(r"gitdir:\s*(.+?)\s*", first[0]) if first else None
+    if not m or "\x00" in m.group(1):
+        return ("junk", "the .git file is not a gitdir pointer")
+    target = m.group(1)
+    if not os.path.isabs(target):
+        target = os.path.join(base, target)
+    target = os.path.realpath(target)
+    if not os.path.isfile(os.path.join(target, "HEAD")):
+        return ("junk", "the gitdir pointer leads nowhere")
+    wm = re.fullmatch(r"(.+)/\.git/worktrees/[^/]+", target)
+    if wm:
+        main = wm.group(1)
+        if os.path.dirname(main) == os.path.realpath(dev) and os.path.realpath(base) != main:
+            return ("worktree", os.path.basename(main))
+    return ("repo", "")
+
+
+def _listed_real(dev: str) -> List[str]:
+    """The HARDENED scan: as _listed, but only real repos that are not worktrees of another child."""
+    return [n for n in _listed(dev) if inspect_repo(dev, n)[0] == "repo"]
 
 
 def skipped_names(dev=None) -> List[str]:
@@ -161,12 +203,13 @@ def _hub_name(base: List[Project], ws) -> Optional[str]:
     return hit.name if hit is not None else None
 
 
-def _scan(d: str):
+def _scan(d: str, real: bool = True):
     """(projects without hub/held flags, [(alias name, kept name)]). Two names for the same folder (same real path, compared with paths.fold:
-    case-insensitive where the file system is): the real folder is kept and the symlink alias dropped; two symlinks: the first by name is kept."""
+    case-insensitive where the file system is): the real folder is kept and the symlink alias dropped; two symlinks: the first by name is kept.
+    real=True: the hardened scan (real repos, no worktree folders); real=False: the wide old scan (resolve, get)."""
     kept = {}
     dropped = []
-    for n in _listed(d):
+    for n in (_listed_real(d) if real else _listed(d)):
         p = os.path.join(d, n)
         pr = Project(project_id(p), n, p, os.path.realpath(p), os.path.islink(p), _git_kind(os.path.join(p, ".git")), False, False)
         key = paths.fold(pr.real)
@@ -185,24 +228,113 @@ def collisions(dev=None) -> List[tuple]:
     return _scan(_dev(dev))[1]
 
 
-def list_projects(dev=None, ws=None, strict: bool = False, include_engine: bool = False) -> List[Project]:
-    """All projects, sorted by name. An alias (second name for one folder) is dropped and reported by collisions();
-    with strict=True it raises ShipmiracleError instead. The engine checkout is not a project and is left out unless
-    include_engine=True or config projects.show_engine is on (resolve(), get() and the registry pass include_engine=True)."""
-    d = _dev(dev)
-    base, dropped = _scan(d)
-    if dropped and strict:
-        raise ShipmiracleError("projects %s and %s are the same folder (id collision)" % dropped[0])
+def _roles():
+    """('registry', {id: role}) | ('fresh', {}) no registry file yet | ('corrupt', {}) the file cannot be read. Read-only; the registry module is imported
+    here (it imports this one). A corrupt file is said once per process on stderr."""
+    from . import registry
+    try:
+        if not os.path.lexists(str(registry.path())):
+            return "fresh", {}
+        reg = registry.load()
+    except (ShipmiracleError, OSError, ValueError) as e:
+        _warn_corrupt(e)
+        return "corrupt", {}
+    return "registry", {i: registry.role_of(e) for i, e in reg["projects"].items()}
+
+
+_WARNED = []
+
+
+def _warn_corrupt(e) -> None:
+    if not _WARNED:
+        _WARNED.append(1)
+        sys.stderr.write("shipm: warning: the project registry cannot be read (%s); every repo folder is listed until it is fixed (shipm doctor)\n" % type(e).__name__)
+
+
+def listing_mode() -> str:
+    """'registry' (the listing rule is on), 'fresh' (no registry file: the folder scan) or 'corrupt' (unreadable file: the folder scan)."""
+    return _roles()[0]
+
+
+def _registry_filter(base: List[Project], d: str, ws) -> List[Project]:
+    """The listing rule: keep candidates whose registry role is `project`. The engine checkout (what _visible decides about) passes unless it is a
+    helper, registered or not. A fresh or corrupt registry keeps everything."""
+    mode, roles = _roles()
+    if mode != "registry":
+        return base
+    keys = engine_keys(d, ws)
+    return [p for p in base if roles.get(p.id) == "project" or (paths.fold(p.real) in keys and roles.get(p.id) in (None, "workspace"))]
+
+
+def _with_flags(base: List[Project], shown: List[Project], ws) -> List[Project]:
     hub = _hub_name(base, ws)
     held = set(held_names(ws))
-    return [Project(p.id, p.name, p.path, p.real, p.symlink, p.git, p.name == hub, p.name in held) for p in _visible(base, d, ws, include_engine)]
+    return [Project(p.id, p.name, p.path, p.real, p.symlink, p.git, p.name == hub, p.name in held) for p in shown]
+
+
+def candidates(dev=None, ws=None, strict: bool = False, include_engine: bool = True) -> List[Project]:
+    """Every real repo folder (hardened scan) WITHOUT the registry rule: what may be proposed for registration. Worktree folders and junk are not here."""
+    d = _dev(dev)
+    base, dropped = _scan(d, True)
+    if dropped and strict:
+        raise ShipmiracleError("projects %s and %s are the same folder (id collision)" % dropped[0])
+    return _with_flags(base, _visible(base, d, ws, include_engine), ws)
+
+
+def list_projects(dev=None, ws=None, strict: bool = False, include_engine: bool = False, wide: bool = False) -> List[Project]:
+    """The listed projects, sorted by name: real repos with a registry entry whose role is `project` (see the module text for the fresh/corrupt
+    fallback). An alias (second name for one folder) is dropped and reported by collisions(); with strict=True it raises ShipmiracleError instead.
+    The engine checkout is not a project and is left out unless include_engine=True or config projects.show_engine is on. wide=True is the old scan
+    (any `.git`, no registry rule): only resolve() and get() use it."""
+    d = _dev(dev)
+    base, dropped = _scan(d, not wide)
+    if dropped and strict:
+        raise ShipmiracleError("projects %s and %s are the same folder (id collision)" % dropped[0])
+    shown = _visible(base, d, ws, include_engine)
+    if not wide:
+        shown = _registry_filter(shown, d, ws)
+    return _with_flags(base, shown, ws)
 
 
 def names(dev=None, include_engine: bool = False) -> List[str]:
     """Project names only (the exact list the panel, bin/idea and bin/shipm-watch show), sorted. A second name for a folder that is already listed
     (a symlink alias, a bind mount or a case variant on a case-insensitive disk) is not listed: it is the same project (see collisions())."""
     d = _dev(dev)
-    return [p.name for p in _visible(_scan(d)[0], d, None, include_engine)]
+    return [p.name for p in _registry_filter(_visible(_scan(d)[0], d, None, include_engine), d, None)]
+
+
+def unlisted(dev=None, ws=None) -> List[dict]:
+    """The folders under the projects folder that are NOT listed, each {"name", "reason", "detail"}: reason is `helper`, `worktree` (detail = the project it
+    belongs to), `not-registered`, `not-a-repo` (detail = why) or `duplicate` (an alias of a listed folder). Dot-named and control-character folders
+    and folders without any `.git` are not mentioned. Empty when the listing rule is off (fresh or corrupt registry: everything is listed)."""
+    d = _dev(dev)
+    mode, roles = _roles()
+    out = []
+    listed = {p.name for p in list_projects(d, ws, include_engine=True)}
+    eng = engine_keys(d, ws)
+    for n in _listed(d):
+        if n in listed:
+            continue
+        kind, why = inspect_repo(d, n)
+        if kind == "worktree":
+            out.append({"name": n, "reason": "worktree", "detail": why})
+        elif kind == "junk":
+            out.append({"name": n, "reason": "not-a-repo", "detail": why})
+        elif mode != "registry":
+            continue
+        elif paths.fold(os.path.realpath(os.path.join(d, n))) in eng:
+            continue            # the engine checkout is hidden by its own switch (projects.show_engine), not by the registry
+        else:
+            r = roles.get(project_id(os.path.join(d, n)))
+            if r == "helper":
+                out.append({"name": n, "reason": "helper", "detail": ""})
+            elif r is None:
+                out.append({"name": n, "reason": "not-registered", "detail": ""})
+            elif r != "project":
+                out.append({"name": n, "reason": r, "detail": ""})
+            else:
+                out.append({"name": n, "reason": "duplicate", "detail": ""})
+    return sorted(out, key=lambda x: x["name"])
 
 
 def lookalikes(dev=None) -> List[tuple]:
@@ -224,7 +356,7 @@ def get(name, dev=None) -> Optional[Project]:
     """The project with exactly this listed name, else None. '', '.', '..', dot-names and anything with a slash or NUL are None."""
     if not isinstance(name, str) or not name or name.startswith(".") or "/" in name or unsafe_name(name):
         return None
-    for p in list_projects(dev, include_engine=True):
+    for p in list_projects(dev, include_engine=True, wide=True):
         if p.name == name:
             return p
     return None
@@ -296,7 +428,7 @@ def resolve(path, dev=None) -> Optional[Project]:
     if not os.path.isabs(path):
         return None
     d = _dev(dev)
-    projs = list_projects(d, include_engine=True)
+    projs = list_projects(d, include_engine=True, wide=True)
     if not projs:
         return None
     p = os.path.realpath(path)

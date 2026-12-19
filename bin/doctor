@@ -11,6 +11,22 @@ export WS
 fail=0; SK=0; ok() { printf '  ok   %s\n' "$1"; }; bad() { printf '  FAIL %s\n' "$1"; fail=1; }; warn() { printf '  warn %s\n' "$1"; }
 skipped() { SK=$((SK+1)); printf '  info not checked in fast mode (run bin/doctor --full): %s\n' "$1"; }
 
+# guards-off marker (owner choice): the owner's guards-off switch writes <state>/v1/guards-off.json (and removes it on `on`). While it exists, the removed gate hooks, deny rules
+# and git hook folders are a VALID state, not a problem: no FAIL for them. GOFF = "<date> <halves...>" or empty (absent, linked, or not a valid v1 marker: then every check runs as always).
+# tests/doctor_guards_off_test.py runs these lines.
+# goff-begin
+goff_marker() { local s p
+  if [[ "${SHIPMIRACLE_TEST:-}" == 1 && -n "${SHIPMIRACLE_STATE:-}" ]]; then s=$SHIPMIRACLE_STATE; else s="$HOME/.local/state/shipmiracle"; fi
+  p="$s/v1/guards-off.json"; [[ -f "$p" && ! -L "$p" ]] || return 1
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); h=d["halves"]; assert d["v"]==1 and isinstance(h,list) and all(x in ("claude","git") for x in h); print(str(d.get("since",""))[:10]+" "+" ".join(h))' "$p" 2>/dev/null; }
+GOFF=$(goff_marker); GOFF_CLAUDE=0; GOFF_GIT=0
+[[ " $GOFF " == *" claude "* ]] && GOFF_CLAUDE=1
+[[ " $GOFF " == *" git "* ]] && GOFF_GIT=1
+# goff_hp_ok HOOKSPATH: guards-off git half is on purpose, the path is a guards-off hook folder that exists, and its post-commit (if any) can run
+goff_hp_ok() { local hp=$1; [[ $GOFF_GIT -eq 1 && "$hp" == /*guards-off/git-hooks/* && -d "$hp" ]] || return 1
+  [[ ! ( -e "$hp/post-commit" || -L "$hp/post-commit" ) || -x "$hp/post-commit" ]]; }
+# goff-end
+
 # ---- parallel prefetch: slow independent checks start now, their results are read where the row is printed (order of rows unchanged)
 T="$(mktemp -d "${TMPDIR:-/tmp}/shipmiracle-doctor.XXXXXX")"; trap 'wait; rm -rf "$T"' EXIT
 bg() { local n=$1; shift; ( "$@" > "$T/$n.tmp" 2>&1; echo $? > "$T/$n.rc"; mv "$T/$n.tmp" "$T/$n" ) & }
@@ -32,7 +48,10 @@ projcheck() {  # one project under ~/Developer: prints its rows (runs in a backg
   [[ "$ahead" == 0 && "$dirty" == 0 ]] && ok "$n pushed and clean" || warn "$n: $ahead commits not on GitHub, $dirty uncommitted files"
   [[ -f "$p/AGENTS.md" ]] || grep -q "SHIPMIRACLE-STANDARD BEGIN" "$p/CLAUDE.md" 2>/dev/null || return 0   # template project: managed block in CLAUDE.md, or the old AGENTS.md
   (cd "$p" && git ls-files --error-unmatch ':(icase)docs/STATUS.md' >/dev/null 2>&1) || { warn "$n: not on the template yet (docs/STATUS.md not committed; migration branch unmerged)"; return 0; }
-  hp=$(cd "$p" && git config core.hooksPath 2>/dev/null); [[ "$hp" == .githooks && -x "$p/.githooks/post-commit" ]] || bad "$n: auto-push hook not installed → apply-template $p"
+  hp=$(cd "$p" && git config core.hooksPath 2>/dev/null)
+  if [[ "$hp" == .githooks && -x "$p/.githooks/post-commit" ]]; then :
+  elif goff_hp_ok "$hp"; then ok "$n: git guards off on purpose (guards-off marker); auto-push hook from the guards-off folder"
+  else bad "$n: auto-push hook not installed → apply-template $p"; fi
   [[ -x "$p/.claude/hooks/session-start.sh" ]] || bad "$n: session-start hook missing → apply-template $p"
   grep -q '"autoMemoryDirectory"' "$p/.claude/settings.json" 2>/dev/null || bad "$n: memory not in repo (autoMemoryDirectory) → apply-template $p"
   [[ -d "$p/docs/memory" ]] && (cd "$p" && git ls-files --error-unmatch ':(icase)docs/memory/MEMORY.md' >/dev/null 2>&1) && ok "$n: memory in repo" || warn "$n: docs/memory not committed yet"
@@ -45,13 +64,13 @@ projcheck() {  # one project under ~/Developer: prints its rows (runs in a backg
 }
 agentcheck_all() { { "$WS/bin/agent-check" "$WS"/agents/claude/*.md; for p in "$HOME"/Developer/*/.claude/agents; do [[ -d "$p" ]] && "$WS/bin/agent-check" "$p"/*.md; done; } 2>/dev/null | sed "s#$HOME/Developer/##"; }
 promote_count() { "$WS/bin/promote-agent" --candidates 2>/dev/null | grep -cE 'in [0-9]+ projects|called [0-9]+x'; }
-claude_login() { claude auth status 2>/dev/null | grep -qi 'loggedIn.*true'; }
-claude_mcp() { claude mcp list 2>/dev/null | grep -q 'Connected'; }
+claude_login() { grep -qi 'loggedIn.*true' < <(claude auth status 2>/dev/null); }
+claude_mcp() { grep -q 'Connected' < <(claude mcp list 2>/dev/null); }
 gate_deny_check() { "$WS/bin/gate-deny" check 2>&1; }
 
 command -v code >/dev/null && bg ext bash -c 'code --list-extensions 2>/dev/null'
 bg agentchk agentcheck_all
-[[ -f "$WS/config/gate-deny.off" ]] || bg gdeny gate_deny_check
+[[ -f "$WS/config/gate-deny.off" || $GOFF_CLAUDE -eq 1 ]] || bg gdeny gate_deny_check
 PROJS=(); for p in "$HOME"/Developer/*/; do
   p=${p%/}; [[ -d "$p" && ! -L "$p" ]] || continue; [[ -f "$p/bin/shipm" && -f "$p/bin/doctor" ]] && continue   # a Shipmiracle checkout (this one, or a main checkout next to a worktree) is not a project
   PROJS+=("$p"); bg "proj.${#PROJS[@]}" projcheck "$p"
@@ -115,9 +134,11 @@ fi
 # remote-end
 
 echo "Global Claude hooks"
+[[ -n "$GOFF" ]] && echo "  info guards off on purpose (guards-off marker since ${GOFF%% *}, halves: ${GOFF#* }); to put them back: your guards-off switch (on)"
 # hooks-begin (dispatcher v1: every event of table T in hooks/shipm-hook, plus StatusLine, must be registered as `hooks/shipm-hook <Event>`; legacy: the old scripts)
 HOOKMODE=$(python3 "$WS/bin/shipm" config get hooks.dispatcher 2>/dev/null </dev/null | head -1)
-if [[ "$HOOKMODE" == v1 ]]; then
+if [[ "$HOOKMODE" == v1 && $GOFF_CLAUDE -eq 1 ]]; then ok "gate hooks (shipm-hook) off on purpose (guards-off marker since ${GOFF%% *}); not checked"
+elif [[ "$HOOKMODE" == v1 || "$HOOKMODE" == helpers ]]; then      # helpers registers the same events as v1 that table T lists (fewer PostToolUse matchers, no Stop --slow), so the same check holds; in helpers mode the hooks are expected, so the guards-off excuse does not apply
   while IFS=$'\t' read -r st ev; do
     if [[ "$st" == ok ]]; then ok "hook $ev registered (shipm-hook)"; else bad "hook $ev not registered in ~/.claude/settings.json → shipm sync --repair-hooks"; fi
   done < <(python3 -I - "$WS/hooks/shipm-hook" "$HOME/.claude/settings.json" <<'PYEOF'
@@ -247,7 +268,10 @@ else bad "$f not linked to the shared memory → sync-tools"; fi
 # memlink-end
 if [[ -f "$WS/memory/GLOBAL.md" ]]; then n=$(wc -l < "$WS/memory/GLOBAL.md" | tr -d ' '); [[ $n -le 120 ]] && ok "GLOBAL.md $n lines" || warn "GLOBAL.md is $n lines (keep under 120: move detail into topic files)"
 else ok "no global memory in this install"; fi
-[[ "$(git -C "$WS" config core.hooksPath 2>/dev/null)" == .githooks ]] && ok "workspace repo auto-pushes" || warn "workspace repo auto-push off → sync-tools"
+ws_hp=$(git -C "$WS" config core.hooksPath 2>/dev/null)
+if [[ "$ws_hp" == .githooks ]]; then ok "workspace repo auto-pushes"
+elif goff_hp_ok "$ws_hp"; then ok "workspace repo auto-pushes through the guards-off hook folder (guards off on purpose)"
+else warn "workspace repo auto-push off → sync-tools"; fi
 
 echo "Shipmiracle core"
 # shipmiracle-core-begin (rows come from bin/shipm doctor --rows; a FAIL row fails doctor, a missing launcher is a warning only)
@@ -297,7 +321,10 @@ print(n["gate_tamper"],n["gate_tamper_detected"],n["gate_env_override"],n["bypas
 read -r ev_t ev_d ev_e ev_b ev_l <<<"${ev:-0 0 0 0 0}"
 echo "  info team flow events, last 24 h: gate_tamper $ev_t, gate_tamper_detected $ev_d, gate_env_override $ev_e, bypass $ev_b, level_changed $ev_l"
 [[ "${ev_d:-0}" -gt 0 || "${ev_e:-0}" -gt 0 ]] && warn "team flow: $ev_d gate_tamper_detected and $ev_e gate_env_override event(s) in the last 24 h → ~/.local/state/shipmiracle/flow-events.jsonl"
-if [[ -f "$WS/config/gate-deny.off" ]]; then warn "deny rules switched off by config/gate-deny.off: remove the file to re-enable"
+if [[ $GOFF_CLAUDE -eq 1 ]]; then
+  if [[ -f "$WS/config/gate-deny.off" ]]; then ok "deny rules off on purpose (guards-off marker since ${GOFF%% *}, config/gate-deny.off); not checked"
+  else warn "guards are off but config/gate-deny.off is missing: the daily job will put the deny rules back → run your guards-off switch (off), it writes the file"; fi
+elif [[ -f "$WS/config/gate-deny.off" ]]; then warn "deny rules switched off by config/gate-deny.off: remove the file to re-enable"
 else dm=$(out gdeny); [[ "$(rcof gdeny)" == 0 ]] && ok "gate files protected by native deny rules" || bad "gate files not protected by native deny rules; $(printf '%s\n' "$dm" | grep '^missing:' | head -3 | tr '\n' ';') → run bin/gate-deny install (owner)"; fi
 fe=$(python3 -c 'import sys,time
 c=time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(time.time()-86400))
@@ -422,7 +449,7 @@ n=$(ls "$WS"/agents/claude/*.md 2>/dev/null | wc -l | tr -d ' '); [[ "$n" == 10 
 for d in "$HOME/.claude" "$HOME/.local" "$HOME/.vscode" "$HOME/Developer"; do [[ -d "$d" ]] || bad "$d missing (cleaner?)"; done
 (cd "$WS" && [[ -z "$(git status --porcelain 2>/dev/null)" ]]) && ok "workspace repo clean" || warn "workspace repo has uncommitted changes"
 # Owner decision 15 Oct 2026: no Time Machine. GitHub holds the repos and the project memory.
-tmutil destinationinfo 2>/dev/null | grep -q 'Name' && ok "Time Machine destination set" || warn "no Time Machine (owner's choice); only chat transcripts in ~/.claude are not backed up"
+grep -q 'Name' < <(tmutil destinationinfo 2>/dev/null) && ok "Time Machine destination set" || warn "no Time Machine (owner's choice); only chat transcripts in ~/.claude are not backed up"
 
 wait
 [[ $FULL -eq 0 && $SK -gt 0 ]] && echo "  info fast mode: $SK check(s) not run (listed above as 'not checked in fast mode'); run bin/doctor --full for all of them"

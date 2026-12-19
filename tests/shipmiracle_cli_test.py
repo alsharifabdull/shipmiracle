@@ -4,6 +4,9 @@ Run: python3 tests/shipmiracle_cli_test.py"""
 import json, os, pathlib, re, stat, subprocess, sys, tempfile, time
 os.environ.pop("CLAUDECODE", None)       # the owner check only runs in a fully temp sandbox or outside a chat (H1)
 
+def mkgit(p):      # a fixture .git folder that is a real repo for the listing rule (HEAD file)
+    p.mkdir(parents=True); (p / "HEAD").write_text("ref: refs/heads/main\n")
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHIPM = str(ROOT / "bin" / "shipm")
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="shipmiracle-cli-")).resolve()
@@ -29,10 +32,10 @@ def write(p, text=""):
 
 # ---- fixture tree: alpha, beta (held, symlink-free), gamma (no AGENTS.md), .hidden, plain (no .git), file ----
 for n in ("alpha", "beta", "gamma"):
-    (DEV / n / ".git").mkdir(parents=True)
+    mkgit(DEV / n / ".git")
 write(DEV / "alpha" / "AGENTS.md", "x"); (DEV / "alpha" / ".claude").mkdir()
 write(DEV / "beta" / "AGENTS.md", "x"); (DEV / "beta" / ".claude").mkdir()
-(DEV / ".hidden" / ".git").mkdir(parents=True); (DEV / "plain").mkdir(); write(DEV / "afile")
+mkgit(DEV / ".hidden" / ".git"); (DEV / "plain").mkdir(); write(DEV / "afile")
 write(WS / "config" / "ci-hold.txt", "# held\nbeta\n")
 write(WS / "config" / "watch.json", json.dumps({"quiet": 5}))
 subprocess.run(["git", "-C", str(DEV / "alpha"), "init", "-q"], check=True)
@@ -271,7 +274,7 @@ code, out, _ = shipm("events", "tail")
 check("events tail default count works", code == 0 and "test.two" in out)
 
 # ---- the engine clone is the tool, not a project: hidden from `shipm projects` / doctor unless projects.show_engine is on ----
-(DEV / "engclone" / ".git").mkdir(parents=True)
+mkgit(DEV / "engclone" / ".git")
 ENVE = dict(ENV, SHIPMIRACLE_WS=str(DEV / "engclone"))
 code, out, _ = shipm("projects", "--names", env=ENVE)
 check("engine: shipm projects --names leaves the engine folder out by default", code == 0 and "engclone" not in out.split() and "alpha" in out.split(), (code, out))
@@ -385,7 +388,7 @@ for val, want in ((None, 0), (0, 0), (3, 3), ("message", 1), (True, 1), (2.5, 1)
     check("SystemExit(%r) -> exit code %d" % (val, want), got == want, got)
 
 odd = DEV / "Held\nx"
-(odd / ".git").mkdir(parents=True)
+mkgit(odd / ".git")
 code, out, err = shipm("projects", "--paths")
 check("a folder named 'Held<newline>x' adds no line to --paths and gives a stderr warning", code == 0 and "Held" not in out.replace("beta", "") and "Held\\nx" in err and out.count("\n") == len(out.splitlines()), (out, err))
 for flag in ("--names", "--ids", "--json"):
@@ -412,7 +415,7 @@ check("doctor has the warn row 'alias folder alpha2 -> alpha ignored'", re.searc
 check("a warn row does not fail doctor (exit 0 unless a FAIL row)", "FAIL" not in doc and code6 == 0, doc)
 os.unlink(DEV / "alpha2")
 # duplicate cards (4 Nov 2026): `shipm projects --real` prints folder and real path; doctor warns about look-alike names (two different folders)
-(DEV / "Alpha-App" / ".git").mkdir(parents=True); (DEV / "alpha_app" / ".git").mkdir(parents=True)
+mkgit(DEV / "Alpha-App" / ".git"); mkgit(DEV / "alpha_app" / ".git")
 code, real_out, _ = shipm("projects", "--real")
 rows = [l.split("\t") for l in real_out.split("\n") if l]
 check("--real: name<TAB>folder<TAB>real path for every project, in the same order as --names",

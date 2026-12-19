@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# new-project <name> [--type web|ios|python|api|home|notes|other] [--about TEXT] [--playbook TYPE|none] [--no-github] [--open] [--no-open]
+# new-project <name> [--type web|ios|python|api|home|notes|other] [--about TEXT] [--playbook TYPE|none] [--helper] [--no-github] [--open] [--no-open]
 # Creates <projects folder>/<name> (config paths.projects_dir, default ~/Developer) from the templates, the team roles (copied into the project in the legacy layout; none in the user-level layout), the shared
 # skills, a Git repo with a first commit, a private GitHub repo. It opens no window by default (the project is already listed in the
 # Shipmiracle panel); --open runs `code -r <dir>` (replaces the current window) for terminal users. --no-open is a no-op alias.
 # After the first commit it sets the playbook type (shipm playbook set type T; web/api/python/other->software, ios/home->app, notes->notes) so the timeline shows;
 # --playbook TYPE picks another playbook type, --playbook none skips it. A failed playbook step only warns. Idempotent: running it again only adds missing files.
+# It registers ONLY the new folder (shipm registry sync <name>), as role project; --helper registers it as role helper (a folder that is never listed as a project).
 set -euo pipefail
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-name=""; type="web"; about=""; github=1; open=0; playbook=""
+name=""; type="web"; about=""; github=1; open=0; playbook=""; role="project"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --type) type="$2"; shift 2;;
     --about) [[ $# -ge 2 ]] || { echo "--about needs a text" >&2; exit 2; }; about="$2"; shift 2;;
     --playbook) [[ $# -ge 2 ]] || { echo "--playbook needs a type or none" >&2; exit 2; }; playbook="$2"; shift 2;;
+    --helper) role="helper"; shift;;
     --no-github) github=0; shift;;
     --open) open=1; shift;;
     --no-open) open=0; shift;;
@@ -116,8 +118,8 @@ cd "$dir"
 [[ -d .git ]] || git init -q -b main
 # the registry is written only for the real account home (Shipmiracle ignores $HOME): a run with a fake HOME (tests) must not touch the real one
 if [[ "${SHIPMIRACLE_TEST:-}" == 1 || "$HOME" == "$real_home" ]]; then
-  "$WS/bin/shipm" registry sync >/dev/null 2>&1 && echo "Registry: project listed (team on)" || echo "note: project registry not updated (run: shipm registry sync)"
-else echo "note: HOME is not the account home; project registry not updated (run: shipm registry sync)"; fi
+  "$WS/bin/shipm" registry sync "$name" --role "$role" >/dev/null 2>&1 && echo "Registry: $name added as $role (team on)" || echo "note: project registry not updated (run: shipm registry sync $name --role $role)"
+else echo "note: HOME is not the account home; project registry not updated (run: shipm registry sync $name --role $role)"; fi
 git config core.hooksPath .githooks          # auto-push after every commit; STATUS check before commit
 git add -A
 git diff --cached --quiet || git commit -q --no-verify -m "Project created from the Shipmiracle template ($type)"

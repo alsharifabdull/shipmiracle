@@ -75,7 +75,7 @@ def build(seed):
     projs = rnd.sample(NAMES, rnd.randint(1, 4))
     queries = []      # (path, intended name or None)
     for n in projs:
-        (dev / n / ".git").mkdir(parents=True)
+        shipmiracle_isolation.mkgit(dev / n / ".git")
         sub = "/".join(rnd.choice("abc") for _ in range(rnd.randint(0, 4)))
         write(dev / n / sub / "f.txt", "x")
         queries += [(str(dev / n), n), (str(dev / n / sub / "f.txt"), n), (str(dev / n / "nope" / "x"), n),
@@ -108,17 +108,17 @@ def build(seed):
     queries.append((str(dev / projs[-1] / "toout"), None))           # leads outside
     # a symlinked project in dev pointing at an outside repo
     if rnd.random() < 0.5 and "ext" not in projs:
-        (out / "ext" / ".git").mkdir(parents=True); write(out / "ext" / "s" / "f", "x")
+        shipmiracle_isolation.mkgit(out / "ext" / ".git"); write(out / "ext" / "s" / "f", "x")
         os.symlink(out / "ext", dev / "linkproj")
         queries += [(str(dev / "linkproj" / "s"), "linkproj"), (str(out / "ext" / "s" / "f"), "linkproj")]
     # things that are not projects
-    (dev / ".hidden" / ".git").mkdir(parents=True); write(dev / ".hidden" / "f", "x")
+    shipmiracle_isolation.mkgit(dev / ".hidden" / ".git"); write(dev / ".hidden" / "f", "x")
     write(dev / "plain" / "AGENTS.md", "x"); write(dev / "plain" / ".claude" / "x", "x")
     write(dev / "afile.txt", "x")
     (dev / ".worktrees" / "ghost" / "deep").mkdir(parents=True)
     write(out / "wtbad" / ".git", "gitdir: %s/.git/worktrees/w9\n" % (out / "ext-other"))
     write(out / "sub" / "f", "x")
-    (out / "sub" / ".git").mkdir()
+    shipmiracle_isolation.mkgit(out / "sub" / ".git")
     write(out / "wtnone" / ".git", "gitdir: /nonexistent/x/.git/worktrees/w\n")
     queries += [(str(dev / ".hidden" / "f"), None), (str(dev / "plain" / "AGENTS.md"), None), (str(dev), None),
                 (str(dev / "afile.txt"), None), (str(dev / ".worktrees" / "ghost" / "deep"), None),
@@ -190,14 +190,14 @@ check("missing dev folder gives an empty list", projects.names(R / "nope") == []
 
 # ---------- narrowings ----------
 D = TMP / "narrow" / "dev"
-(D / ".dotproj" / ".git").mkdir(parents=True)
+shipmiracle_isolation.mkgit(D / ".dotproj" / ".git")
 write(D / "nogit" / "AGENTS.md", "x"); (D / "nogit" / ".claude").mkdir()
-(D / "gitfile").mkdir(); write(D / "gitfile" / ".git", "gitdir: /x/.git/worktrees/y\n")
+shipmiracle_isolation.mkgit(TMP / "narrow" / "gd"); (D / "gitfile").mkdir(); write(D / "gitfile" / ".git", "gitdir: %s\n" % (TMP / "narrow" / "gd"))
 check("narrowing: a dot-named folder with .git is not a project", projects.names(D) == ["gitfile"])
 check("narrowing: a non-git folder with AGENTS.md/.claude is not a project", "nogit" not in projects.names(D))
 check("a .git file counts (git == 'file')", projects.get("gitfile", D).git == "file")
 # collision
-C = TMP / "collide" / "dev"; (C / "p" / ".git").mkdir(parents=True); os.symlink(C / "p", C / "q")
+C = TMP / "collide" / "dev"; shipmiracle_isolation.mkgit(C / "p" / ".git"); os.symlink(C / "p", C / "q")
 try:
     projects.list_projects(C, strict=True); raised = False
 except ShipmiracleError:
@@ -208,27 +208,27 @@ check("collisions() reports the alias and what it points to", projects.collision
 check("get(alias) is None; the real folder resolves from either spelling", projects.get("q", C) is None and projects.get("p", C).name == "p"
       and projects.resolve(str(C / "q" / "sub"), C).name == "p")
 check("names() (panel list) shows the folder once: the alias is the same project, not a second card (fix/chat-button, 4 Nov 2026)", projects.names(C) == ["p"], projects.names(C))
-C2 = TMP / "collide2" / "dev"; (C2 / "z" / ".git").mkdir(parents=True); os.symlink(C2 / "z", C2 / "a")
+C2 = TMP / "collide2" / "dev"; shipmiracle_isolation.mkgit(C2 / "z" / ".git"); os.symlink(C2 / "z", C2 / "a")
 check("a symlink alias sorting first loses to the real folder", [x.name for x in projects.list_projects(C2)] == ["z"] and projects.collisions(C2) == [("a", "z")])
-C3 = TMP / "collide3" / "dev"; (C3 / "real" / ".git").mkdir(parents=True); os.symlink(C3 / "real", C3 / "l1"); os.symlink(C3 / "real", C3 / "l2")
+C3 = TMP / "collide3" / "dev"; shipmiracle_isolation.mkgit(C3 / "real" / ".git"); os.symlink(C3 / "real", C3 / "l1"); os.symlink(C3 / "real", C3 / "l2")
 check("with three names the real folder is kept, both aliases reported", [x.name for x in projects.list_projects(C3)] == ["real"] and len(projects.collisions(C3)) == 2)
 # duplicate cards (4 Nov 2026): a user's panel showed ALJUF-Deploy and aljuf_deploy side by side
-C5 = TMP / "collide5" / "dev"; (C5 / "ALJUF-Deploy" / ".git").mkdir(parents=True); os.symlink(C5 / "ALJUF-Deploy", C5 / "aljuf_deploy")
+C5 = TMP / "collide5" / "dev"; shipmiracle_isolation.mkgit(C5 / "ALJUF-Deploy" / ".git"); os.symlink(C5 / "ALJUF-Deploy", C5 / "aljuf_deploy")
 check("dup: a symlink with another spelling (aljuf_deploy -> ALJUF-Deploy) is one project: the real folder is kept, the alias reported",
       projects.names(C5) == ["ALJUF-Deploy"] and [x.name for x in projects.list_projects(C5)] == ["ALJUF-Deploy"] and projects.collisions(C5) == [("aljuf_deploy", "ALJUF-Deploy")], projects.names(C5))
-C6 = TMP / "collide6" / "dev"; (C6 / "Zed" / ".git").mkdir(parents=True); os.symlink(C6 / "Zed", C6 / "alpha")
+C6 = TMP / "collide6" / "dev"; shipmiracle_isolation.mkgit(C6 / "Zed" / ".git"); os.symlink(C6 / "Zed", C6 / "alpha")
 check("dup: a symlink that sorts before the real folder still loses", projects.names(C6) == ["Zed"], projects.names(C6))
-C7 = TMP / "collide7" / "dev"; (C7 / "ALJUF-Deploy" / ".git").mkdir(parents=True); (C7 / "aljuf_deploy" / ".git").mkdir(parents=True)
+C7 = TMP / "collide7" / "dev"; shipmiracle_isolation.mkgit(C7 / "ALJUF-Deploy" / ".git"); shipmiracle_isolation.mkgit(C7 / "aljuf_deploy" / ".git")
 check("dup: two DIFFERENT folders with look-alike names stay two projects (nothing is hidden or merged)", projects.names(C7) == ["ALJUF-Deploy", "aljuf_deploy"], projects.names(C7))
 check("dup: lookalikes() reports that pair (case and -/_ only); a symlink alias or plain names are not reported",
       projects.lookalikes(C7) == [("ALJUF-Deploy", "aljuf_deploy")] and projects.lookalikes(C5) == [] and projects.lookalikes(C) == [], projects.lookalikes(C7))
-C4 = TMP / "collide4" / "dev"; (C4 / "x" / ".git").mkdir(parents=True); (C4 / "y").mkdir(); os.symlink(C4 / "x" / ".git", C4 / "y" / ".git")
+C4 = TMP / "collide4" / "dev"; shipmiracle_isolation.mkgit(C4 / "x" / ".git"); (C4 / "y").mkdir(); os.symlink(C4 / "x" / ".git", C4 / "y" / ".git")
 check("a folder whose .git is a symlink to another project's .git is not a collision (different realpath)", len(projects.list_projects(C4)) == 2)
 
 # ---------- control characters in names ----------
 CC = TMP / "ctl" / "dev"
 for n in ("good", "Held\nx", "esc\x1b[0m", "zero\u200bwidth", "tab\tname", "nul-free"):
-    (CC / n / ".git").mkdir(parents=True)
+    shipmiracle_isolation.mkgit(CC / n / ".git")
 check("names with newline, escape, zero-width or tab are not listed", projects.names(CC) == ["good", "nul-free"], projects.names(CC))
 check("list_projects skips them as well", [x.name for x in projects.list_projects(CC)] == ["good", "nul-free"])
 check("get refuses them", all(projects.get(n, CC) is None for n in ("Held\nx", "esc\x1b[0m", "zero\u200bwidth", "tab\tname", "a\x00b")))
@@ -325,7 +325,7 @@ projects._run_git = lambda argv, cwd: (128, "")
 check("git failure -> not tracked -> excluded from standards and ci", nm_("standards") == [] and nm_("ci") == [])
 projects._run_git = orig
 # hub from a worktree-style workspace: .git file pointing to a main checkout in dev
-W = TMP / "hub"; hdev = W / "dev"; (hdev / "Main" / ".git" / "worktrees" / "w").mkdir(parents=True)
+W = TMP / "hub"; hdev = W / "dev"; (hdev / "Main" / ".git" / "worktrees" / "w").mkdir(parents=True); shipmiracle_isolation.mkgit(hdev / "Main" / ".git"); shipmiracle_isolation.mkgit(hdev / "Main" / ".git" / "worktrees" / "w")
 hws = W / "elsewhere" / "wt"; hws.mkdir(parents=True); write(hws / ".git", "gitdir: %s/.git/worktrees/w\n" % (hdev / "Main"))
 check("hub: a worktree workspace marks its main checkout", [p.name for p in projects.list_projects(hdev, hws) if p.hub] == ["Main"])
 check("hub: a workspace outside dev marks nothing", [p.name for p in projects.list_projects(hdev, W / "elsewhere") if p.hub] == [])
